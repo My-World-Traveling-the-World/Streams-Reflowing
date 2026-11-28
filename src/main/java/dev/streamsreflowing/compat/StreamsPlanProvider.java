@@ -4,6 +4,7 @@ import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.worldgen.FileNetworkStore;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import java.util.Arrays;
 import java.util.List;
@@ -22,6 +23,8 @@ public final class StreamsPlanProvider implements RiverPlanApi.Provider {
 
     @Override public RiverPlanApi.Startup startup(Object world) {
         if (!(world instanceof WorldGenLevel level)) throw new IllegalArgumentException("需要服务端世界句柄");
+        // 非主世界没有预热任务，让等待方看到明确终态。
+        if (!StreamsWorldgen.supports(level)) return new RiverPlanApi.Startup(0, RiverPlanApi.Phase.DISABLED, "河流只支持主世界");
         return StreamsPrewarmService.startupStatus(level.getLevel());
     }
 
@@ -30,8 +33,9 @@ public final class StreamsPlanProvider implements RiverPlanApi.Provider {
         @Override public RiverPlanApi.MacroWaterScope macroWaterScope() {
             int radius = StreamsPrewarmService.completedRadiusBlocks(level);
             if (radius == 0) return RiverPlanApi.MacroWaterScope.NONE;
-            // 使用当前引擎自己的配置，并纳入正片河道的高度门；缓存容量、线程数不改变地理结果。
-            String rules = engine.config() + ":streams=" + dev.streamsreflowing.platform.Services.PLATFORM.generateStreams()
+            // 水文算法改动也要使长城旧的粗采缓存失效；线程数与容量不影响地图。
+            String rules = engine.config() + ":hydrologyRev=" + FileNetworkStore.HYDROLOGY_REVISION
+                    + ":streams=" + dev.streamsreflowing.platform.Services.PLATFORM.generateStreams()
                     + ":maxY=" + dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.current().maxRiverPlanY();
             return new RiverPlanApi.MacroWaterScope(radius, rules);
         }

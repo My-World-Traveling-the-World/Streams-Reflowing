@@ -184,11 +184,18 @@ public final class RiverFlowFields {
         RandomState randomState = serverLevel.getChunkSource().randomState();
         BiomeSource biomeSource = chunkGenerator.getBiomeSource();
         Climate.Sampler sampler = randomState.sampler();
-        int n = QuartPos.fromBlock(chunkGenerator.getSeaLevel());
-        ConcurrentHashMap concurrentHashMap = new ConcurrentHashMap();
+        int seaQuart = QuartPos.fromBlock(chunkGenerator.getSeaLevel());
+        return cachedClassifier((qx, qz) -> {
+            Holder<Biome> biome = biomeSource.getNoiseBiome(qx, seaQuart, qz, sampler);
+            return biome.is(BiomeTags.IS_OCEAN) ? 2
+                    : biome.is(BiomeTags.IS_RIVER) || biome.is(Biomes.RIVER) || biome.is(Biomes.FROZEN_RIVER) ? 1 : 0;
+        });
+    }
+
+    /** 以实际水平群系格查询和缓存，避免同一地点的分类污染整个河网。 */
+    static RiverFlowField.BiomeClass cachedClassifier(RiverFlowField.BiomeClass quartLookup) {
+        ConcurrentHashMap<Long, Byte> concurrentHashMap = new ConcurrentHashMap<>();
         AtomicInteger atomicInteger = new AtomicInteger();
-        int n4 = 13;
-        int n5 = 8191;
         ThreadLocal<long[]> threadLocal = ThreadLocal.withInitial(() -> {
             long[] lArray = new long[8192];
             Arrays.fill(lArray, Long.MIN_VALUE);
@@ -197,8 +204,8 @@ public final class RiverFlowFields {
         ThreadLocal<byte[]> threadLocal2 = ThreadLocal.withInitial(() -> new byte[8192]);
         return (n2, n3) -> {
             byte by;
-            int qx = n2 >> 2;
-            int qz = n3 >> 2;
+            int qx = QuartPos.fromBlock(n2);
+            int qz = QuartPos.fromBlock(n3);
             long l = (long)qx << 32 ^ (long)qz & 0xFFFFFFFFL;
             long[] lArray = (long[])threadLocal.get();
             byte[] byArray = (byte[])threadLocal2.get();
@@ -206,14 +213,13 @@ public final class RiverFlowFields {
             if (lArray[n6] == l) {
                 return byArray[n6];
             }
-            Byte by2 = (Byte)concurrentHashMap.get(l);
+            Byte by2 = concurrentHashMap.get(l);
             if (by2 != null) {
                 byArray[n6] = by2;
                 lArray[n6] = l;
                 return by2.byteValue();
             }
-            Holder<Biome> holder = biomeSource.getNoiseBiome(n4, n, n5, sampler);
-            byArray[n6] = by = holder.is(BiomeTags.IS_OCEAN) ? (byte)2 : (holder.is(BiomeTags.IS_RIVER) || holder.is(Biomes.RIVER) || holder.is(Biomes.FROZEN_RIVER) ? (byte)1 : (byte)0);
+            byArray[n6] = by = (byte) quartLookup.classify(qx, qz);
             lArray[n6] = l;
             if (concurrentHashMap.putIfAbsent(l, by) == null && (atomicInteger.incrementAndGet() & 0xFFF) == 0 && concurrentHashMap.size() > 262144) {
                 concurrentHashMap.clear();

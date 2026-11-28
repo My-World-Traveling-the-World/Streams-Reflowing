@@ -16,6 +16,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
@@ -29,11 +30,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class FileNetworkStore
 implements NetworkStore {
+    /** 生成行为版号也提供给水文消费者；文件布局版本单独维护。 */
+    public static final long HYDROLOGY_REVISION = 0x42494F4D455F585AL;
     private static final int a = 1397902897;
     /**
      * 文件版本号。数字一变，上一版写出的所有 {@code r.<cx>.<cz>.srn} 都会在文件头校验处被拒收
-     * 并按「未命中」重建 —— 改布局、改指纹口径（世界种子 / plateScale / 采样步长 / 模组集）
-     * 时必须同步 +1。
+     * 并按「未命中」重建。只有布局变化才升文件版本，生成行为另改水文版号。
      */
     private static final int b = 29;
     private static final int c = 20000000;
@@ -142,12 +144,14 @@ implements NetworkStore {
 
     @Override
     public void save(PlateKey plateKey, RiverNetwork riverNetwork) {
+        Path temporary = null;
         try {
             this.a();
             Path path = this.f.resolve(FileNetworkStore.a(plateKey));
-            Path path2 = this.f.resolve(FileNetworkStore.a(plateKey) + ".tmp");
+            // 超时重算和原任务可能并行完成；各写各的临时文件，读者只看到完整板块。
+            temporary = Files.createTempFile(this.f, FileNetworkStore.a(plateKey) + ".", ".tmp");
             List<RiverSegment> list = riverNetwork.segments();
-            try (DataOutputStream dataOutputStream = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(path2, new OpenOption[0])));){
+            try (DataOutputStream dataOutputStream = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temporary)));){
                 dataOutputStream.writeInt(1397902897);
                 dataOutputStream.writeInt(b);
                 dataOutputStream.writeLong(this.h);
@@ -181,11 +185,23 @@ implements NetworkStore {
                     }
                 }
             }
-            Files.move(path2, path, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+            }
+            temporary = null;
             this.storedKeys.put(plateKey, Boolean.TRUE);
         }
         catch (IOException | RuntimeException exception) {
             Constants.LOG.warn("Failed to persist river region {} ({})", (Object)plateKey, (Object)exception.toString());
+        } finally {
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); }
+                catch (IOException failure) {
+                    Constants.LOG.debug("无法清理河网缓存临时文件 {}：{}", temporary, failure.toString());
+                }
+            }
         }
     }
 
@@ -252,6 +268,8 @@ implements NetworkStore {
     private static long a(long l, StreamsConfig streamsConfig, long modSetSalt) {
         long l2 = 1469598103934665603L;
         l2 = FileNetworkStore.a(l2, b);
+        // 生成规则变了，已缓存的固定群系采样结果不能复用；二进制格式仍相同。
+        l2 = FileNetworkStore.a(l2, HYDROLOGY_REVISION);
         l2 = FileNetworkStore.a(l2, l);
         l2 = FileNetworkStore.a(l2, modSetSalt);
         l2 = FileNetworkStore.a(l2, streamsConfig.seaLevel());
@@ -262,6 +280,7 @@ implements NetworkStore {
         l2 = FileNetworkStore.a(l2, streamsConfig.valleySnapRadius());
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.minRiverAccumulation()));
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.wetnessMultiplier()));
+        l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.wetnessDryFloor()));
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.baseWidth()));
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.maxWidth()));
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.widthScale()));

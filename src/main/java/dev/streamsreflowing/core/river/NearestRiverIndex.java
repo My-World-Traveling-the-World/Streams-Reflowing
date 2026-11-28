@@ -483,6 +483,40 @@ public final class NearestRiverIndex {
         }
     }
 
+    /** 按投影位置的实际宽度判任意河段；单条近溪不能遮住后面的宽河。 */
+    public boolean anyCorridorWithin(double x, double z, double radius, double padding) {
+        int minX = Math.max(ac, a(x - radius));
+        int maxX = Math.min(ac + ae - 1, a(x + radius));
+        int minZ = Math.max(ad, b(z - radius));
+        int maxZ = Math.min(ad + af - 1, b(z + radius));
+        if (minX > maxX || minZ > maxZ) return false;
+        // 跨桶只投影每条河段一次；找到有效覆盖就停止，不构造河段样本。
+        RiverCandidateCollector visited = null;
+        if (minX != maxX || minZ != maxZ) {
+            visited = D.get();
+            visited.begin(f.size());
+        }
+        double radiusSquared = radius * radius;
+        for (int bx = minX; bx <= maxX; bx++) for (int bz = minZ; bz <= maxZ; bz++) {
+            int bucket = bx - ac + ae * (bz - ad);
+            for (int at = ab[bucket]; at < ab[bucket + 1]; at++) {
+                int id = aa[at];
+                if (visited != null && !visited.firstVisit(id)) continue;
+                double dxBox = Math.max(0, Math.max(l[id] - x, x - m[id]));
+                double dzBox = Math.max(0, Math.max(n[id] - z, z - o[id]));
+                if (dxBox * dxBox + dzBox * dzBox > radiusSquared) continue;
+                double t = k[id] <= 1e-9 ? 0 : Math.clamp(((x - g[id]) * i[id] + (z - h[id]) * j[id]) / k[id], 0, 1);
+                double dx = x - (g[id] + t * i[id]);
+                double dz = z - (h[id] + t * j[id]);
+                double distanceSquared = dx * dx + dz * dz;
+                double width = p[id] + (q[id] - p[id]) * t;
+                double reach = padding + width + Math.max(5, width * s);
+                if (distanceSquared <= Math.min(radiusSquared, reach * reach)) return true;
+            }
+        }
+        return false;
+    }
+
     public boolean anyCorridorTouchesBox(double d, double d2, double d3, double d4) {
         if (this.f.isEmpty()) {
             return false;

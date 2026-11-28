@@ -8,6 +8,8 @@ public interface TerrainSampler {
     public static final int CLASS_LAND = 0;
     public static final int CLASS_RIVER = 1;
     public static final int CLASS_OCEAN = 2;
+    // 批采样和逐列采样都用同一哨兵，Y=0 是合法地形高度。
+    double OCEAN_SKIP_HEIGHT = -1000.0;
 
     default public int waterBiomeClass(int n, int n2) {
         return 0;

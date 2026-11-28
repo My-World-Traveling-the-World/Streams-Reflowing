@@ -95,7 +95,7 @@ public final class StreamsWorldgen {
     private static final Map<ServerLevel, RiverEngine> a;
     private static final double b = 6.0;
     private static final int c = 65536;
-    private static volatile RiverEngine d;
+    private static final GenerationRiverRouting WORLDGEN_ENGINES = new GenerationRiverRouting();
     private static final double e = 0.390625;
     private static final int f = 200;
     private static final int g = 800;
@@ -156,17 +156,13 @@ public final class StreamsWorldgen {
      */
     public static RiverEngine engine(WorldGenLevel worldGenLevel) {
         ServerLevel serverLevel = worldGenLevel.getLevel();
+        if (!supports(worldGenLevel)) throw new IllegalArgumentException("河流只支持主世界");
         Map<ServerLevel, RiverEngine> map = a;
         synchronized (map) {
             double d2;
             int n5;
             RiverEngine riverEngine = a.get(serverLevel);
-            if (riverEngine != null) {
-                if (!riverEngine.isClosed() && serverLevel.dimension().equals(Level.OVERWORLD)) {
-                    StreamsWorldgen.d = riverEngine;
-                }
-                return riverEngine;
-            }
+            if (riverEngine != null && !riverEngine.isClosed()) return riverEngine;
             ChunkGenerator chunkGenerator = serverLevel.getChunkSource().getGenerator();
             RandomState randomState = serverLevel.getChunkSource().randomState();
             long l = worldGenLevel.getSeed();
@@ -451,25 +447,27 @@ public final class StreamsWorldgen {
             }
             riverEngine2.setStreamsEnabled(Services.PLATFORM.generateStreams());
             a.put(serverLevel, riverEngine2);
-            if (serverLevel.dimension().equals(Level.OVERWORLD)) {
-                StreamsWorldgen.d = riverEngine2;
-                StreamPrefetcher.warmWorldOrigin(riverEngine2);
-            }
+            WORLDGEN_ENGINES.attach(randomState, riverEngine2);
+            StreamPrefetcher.warmWorldOrigin(riverEngine2);
             return riverEngine2;
         }
     }
 
-    public static RiverEngine active() {
-        return d;
+    public static boolean supports(WorldGenLevel level) {
+        return GenerationRiverRouting.supports(level.getLevel().dimension());
     }
 
-    public static boolean structureFootprintOnStream(BoundingBox boundingBox) {
+    public static RiverEngine engineForGeneration(RandomState state) {
+        return WORLDGEN_ENGINES.find(state);
+    }
+
+    public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox) {
         int n;
         int n2;
         int n3;
         int n4;
         int n5;
-        RiverEngine riverEngine = StreamsWorldgen.d;
+        RiverEngine riverEngine = engineForGeneration(state);
         if (riverEngine == null) {
             return false;
         }
@@ -525,7 +523,7 @@ public final class StreamsWorldgen {
         Map<ServerLevel, RiverEngine> map = a;
         synchronized (map) {
             riverEngine = a.remove(serverLevel);
-            if (riverEngine == d) d = null;
+            if (riverEngine != null) WORLDGEN_ENGINES.detach(serverLevel.getChunkSource().randomState(), riverEngine);
         }
         if (riverEngine != null) riverEngine.close();
         RiverFlowFields.unloadLevel(serverLevel);
@@ -537,8 +535,9 @@ public final class StreamsWorldgen {
     public static void clearActive() {
         List<RiverEngine> closing;
         synchronized (a) {
-            d = null;
+            WORLDGEN_ENGINES.clear();
             closing = List.copyOf(a.values());
+            a.clear();
         }
         // 等待回调脱离世界注册锁执行；先结案，再丢弃没有运行的队项。
         closing.forEach(RiverEngine::close);

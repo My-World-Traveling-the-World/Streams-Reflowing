@@ -29,7 +29,8 @@ public abstract class WorldCarverMixin {
         if (!StreamsConfigFabric.generateRivers()) {
             return;
         }
-        RiverEngine engine = StreamsWorldgen.active();
+        // 共享的洞穴生成器会服务多个维度，只使用当前随机状态对应的河网。
+        RiverEngine engine = StreamsWorldgen.engineForGeneration(context.randomState());
         if (engine != null && engine.inCorridor(pos.getX(), pos.getZ())) {
             cir.setReturnValue(false);
         }

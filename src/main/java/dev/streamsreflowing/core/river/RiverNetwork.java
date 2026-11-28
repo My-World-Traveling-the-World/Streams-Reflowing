@@ -60,6 +60,11 @@ public final class RiverNetwork {
         return this.c.anyCorridorTouchesBox(d, d2, d3, d4);
     }
 
+    /** 区块早筛只需要知道是否有覆盖，不必为每个候选分配样本。 */
+    public boolean corridorWithin(double x, double z, double radius, double padding) {
+        return c.anyCorridorWithin(x, z, radius, padding);
+    }
+
     public boolean inAnyChannel(double d, double d2, double d3) {
         return this.c.inAnyChannel(d, d2, d3);
     }

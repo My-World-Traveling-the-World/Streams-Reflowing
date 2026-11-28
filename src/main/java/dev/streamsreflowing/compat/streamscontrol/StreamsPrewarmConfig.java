@@ -227,7 +227,8 @@ public record StreamsPrewarmConfig(
         int processors = Math.max(1, Runtime.getRuntime().availableProcessors());
         StreamsStartupHardwareProfile startupProfile = StreamsStartupHardwareProfile.current(0, 0);
         // 0.1.68：runtimeStride 32 -> 128，runtimeScanIntervalTicks 100 -> 1200（与 DEFAULT_FILE 一致）。
-        return new StreamsPrewarmConfig(true, true, true, 128, 128, 128, 1200,
+        // 冷启动或配置读取失败沿用正式默认值，不能在没显式启用时切到 GPU。
+        return new StreamsPrewarmConfig(true, true, false, 128, 128, 128, 1200,
                 startupProfile.samplerThreads(), 2, startupProfile.plateWorkers(), 140);
     }
 

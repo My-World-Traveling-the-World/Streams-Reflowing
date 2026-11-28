@@ -112,7 +112,8 @@ public final class StreamsGpuTerrainSampler {
             int sampleCount = 0;
             for (int index = 0; index < count; index++) {
                 if (context.isOcean(xs[index], zs[index])) {
-                    output[index] = 0.0D;
+                    // 与 CPU 逐列和批采样一致，海洋不应作为 Y=0 的陆面插值。
+                    output[index] = TerrainSampler.OCEAN_SKIP_HEIGHT;
                     continue;
                 }
                 sampleXs[sampleCount] = xs[index];

@@ -184,7 +184,9 @@ public abstract class StreamsLowResGridHybridBatchMixin {
         double h10 = exact[topRight];
         double h01 = exact[bottomLeft];
         double h11 = exact[bottomRight];
-        if (h00 == 0.0D || h10 == 0.0D || h01 == 0.0D || h11 == 0.0D) {
+        // 只有海洋哨兵要求回到真实列，Y=0 仍可以作为精确锚点。
+        if (h00 == TerrainSampler.OCEAN_SKIP_HEIGHT || h10 == TerrainSampler.OCEAN_SKIP_HEIGHT
+                || h01 == TerrainSampler.OCEAN_SKIP_HEIGHT || h11 == TerrainSampler.OCEAN_SKIP_HEIGHT) {
             return true;
         }
 

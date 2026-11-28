@@ -305,7 +305,8 @@ public final class LowResGrid {
                 for (int j = 0; j < n4; ++j) {
                     int n8 = j + i * n4;
                     if (!blArray[n8] && !blArray2[n8]) continue;
-                    dArray[n8] = terrainSampler.estimate(n2 + j * n, wy);
+                    // 估计值只用于校正插值，覆盖精确锚点会把整块高度偏移。
+                    dArray2[n8] = terrainSampler.estimate(n2 + j * n, wy);
                 }
             }
         });
@@ -318,7 +319,8 @@ public final class LowResGrid {
                     int wc = j + i * n4;
                     if (!blArray[wc] || blArray2[wc]) continue;
                     int n12 = n2 + j * n;
-                    int n13 = (wr + j & 1) == 0 ? j : j - 1;
+                    // 锚点奇偶按 X 网格坐标决定，不能取这一行的世界 Z。
+                    int n13 = (n10 + j & 1) == 0 ? j : j - 1;
                     int n14 = bl ? i : i - 1;
                     dArray[wc] = LowResGrid.a(terrainSampler, dArray, dArray2, n4, n7, n13, n14, j, i, n12, wr, d);
                 }
@@ -339,7 +341,8 @@ public final class LowResGrid {
         double d4 = dArray[n10];
         double d5 = dArray[n11];
         double d6 = dArray[n12];
-        if (d3 == -1000.0 || d4 == -1000.0 || d5 == -1000.0 || d6 == -1000.0) {
+        if (d3 == TerrainSampler.OCEAN_SKIP_HEIGHT || d4 == TerrainSampler.OCEAN_SKIP_HEIGHT
+                || d5 == TerrainSampler.OCEAN_SKIP_HEIGHT || d6 == TerrainSampler.OCEAN_SKIP_HEIGHT) {
             return terrainSampler.height(n7, n8);
         }
         double d7 = (double)(n5 - n3) / 2.0;

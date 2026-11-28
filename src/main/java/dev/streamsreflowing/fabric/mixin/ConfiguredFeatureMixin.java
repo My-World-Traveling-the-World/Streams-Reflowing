@@ -24,7 +24,13 @@ public abstract class ConfiguredFeatureMixin {
         if (!StreamsConfigFabric.generateRivers()) {
             return;
         }
-        if (((ConfiguredFeature)((Object)this)).feature().getClass().getName().startsWith("dev.streamsreflowing")) {
+        boolean streamsFeature = ((ConfiguredFeature)((Object)this)).feature().getClass().getName().startsWith("dev.streamsreflowing");
+        // 非主世界保留原版和其他模组地物；即使数据包手动加了河流地物也不创建河网。
+        if (!StreamsWorldgen.supports(level)) {
+            if (streamsFeature) cir.setReturnValue(false);
+            return;
+        }
+        if (streamsFeature) {
             return;
         }
         RiverEngine engine = StreamsWorldgen.engine(level);

@@ -900,12 +900,15 @@ public final class RiverEngine {
     }
 
     public boolean corridorNearChunk(int n, int n2, int n3) {
-        RiverSample riverSample = this.b((double)n + 8.0, (double)n2 + 8.0, this.n + (double)n3);
-        if (riverSample == null) {
-            return false;
+        double x = n + 8.0;
+        double z = n2 + 8.0;
+        double radius = this.n + n3;
+        // 保留区块半对角线和调用方边距，但每个邻板都可提供覆盖证据。
+        double padding = 11.32 + n3;
+        for (var plate : this.i.platesWithin(x, z, radius)) {
+            if (networkFor(plate).corridorWithin(x, z, radius, padding)) return true;
         }
-        double d = riverSample.width() + Math.max(5.0, riverSample.width() * this.f.bankWidth());
-        return riverSample.distance() <= 11.32 + (double)n3 + d;
+        return false;
     }
 
     public boolean corridorTouchesChunk(int n, int n2) {

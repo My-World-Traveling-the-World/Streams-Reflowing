@@ -103,6 +103,9 @@ class FileNetworkStoreTest {
         assertDiscarded(new FileNetworkStore(dir, SEED + 1L, config, MOD_SET), key, "世界种子变了");
         assertDiscarded(new FileNetworkStore(dir, SEED, config, MOD_SET + 1L), key, "模组集变了");
         assertDiscarded(new FileNetworkStore(dir, SEED, otherSamplingStep, MOD_SET), key, "采样步长变了");
+        // 干旱下限会改变河网，即使文件布局不变也不能复用旧板。
+        assertDiscarded(new FileNetworkStore(dir, SEED,
+                config.withWetnessDryFloor(config.wetnessDryFloor() + 0.1), MOD_SET), key, "干旱下限变了");
     }
 
     @Test
@@ -143,6 +146,23 @@ class FileNetworkStoreTest {
         RiverEngine engine = new RiverEngine(SEED, config, neverSamples(), (x, y, z) -> 1.0D);
         engine.setNetworkStore(store);
         assertEquals(RiverEngine.PLATE_MISSING, engine.plateCacheState(key));
+    }
+
+    @Test
+    void samePlateWritersDoNotReuseAnOccupiedTemporaryFile() throws IOException {
+        var config = StreamsConfig.defaults();
+        var key = new PlateKey(4, -3);
+        var foreignTemp = dir.resolve("r.4.-3.srn.tmp");
+        // 模拟另一写者正在持有旧命名的工作文件；本次写入既不能覆盖它，也不能把它移走。
+        Files.writeString(foreignTemp, "another writer");
+        var store = new FileNetworkStore(dir, SEED, config, MOD_SET);
+        var network = sampleNetwork(key, config);
+        store.save(key, network);
+        assertSameNetwork(network, store.load(key));
+        assertEquals("another writer", Files.readString(foreignTemp));
+        try (var files = Files.list(dir)) {
+            assertEquals(2, files.count(), "只留下正式板块和另一写者的临时文件");
+        }
     }
 
     private static void assertDiscarded(FileNetworkStore store, PlateKey key, String why) {
