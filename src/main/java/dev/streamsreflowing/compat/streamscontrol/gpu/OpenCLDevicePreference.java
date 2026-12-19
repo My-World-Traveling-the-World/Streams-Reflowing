@@ -1,7 +1,6 @@
 package dev.streamsreflowing.compat.streamscontrol.gpu;
 
-/**
- * OpenCL 璁惧閫夋嫨鍋忓ソ銆? */
+/** OpenCL 设备选择偏好。 */
 public enum OpenCLDevicePreference {
     AUTO,
     GPU,

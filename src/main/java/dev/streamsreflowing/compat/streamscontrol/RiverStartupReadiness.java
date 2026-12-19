@@ -13,6 +13,7 @@ final class RiverStartupReadiness {
     private final CompletableFuture<Outcome> completion = new CompletableFuture<>();
     private boolean started;
     private boolean stopped;
+    private boolean published;
     private String failureReason = "";
 
     synchronized boolean begin() {
@@ -70,7 +71,16 @@ final class RiverStartupReadiness {
         synchronized (this) {
             // 与 stop 共用锁，保证停服重置 ready 后旧任务不能再迟到发布。
             if (stopped) return Outcome.STOPPED;
-            if (outcome == Outcome.COMPLETE || outcome == Outcome.DISABLED) publish.run();
+            if (!published && (outcome == Outcome.COMPLETE || outcome == Outcome.DISABLED)) {
+                // 新建与准备世界两个入口共享同一次发布，回调失败才允许后续入口重试。
+                published = true;
+                try {
+                    publish.run();
+                } catch (RuntimeException | Error failure) {
+                    published = false;
+                    throw failure;
+                }
+            }
             return outcome;
         }
     }

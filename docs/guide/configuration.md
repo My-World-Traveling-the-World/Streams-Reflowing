@@ -143,7 +143,9 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 | `startupSamplerThreads` | `0` | `0..CPU核心数` | 开局地形采样线程数；`0` 按 CPU 核心与最大堆内存自动决定（推荐保持 `0`） |
 | `runtimeSamplerThreads` | `2` | `1..min(8, CPU核心数)` | 游玩期地形采样线程数（还会受负载政策动态限流） |
 | `startupPlateWorkers` | `0` | `0..min(12, CPU核心数)` | 开局并发建板拥有者数量；`0` 按采样线程池自动缩放 |
-| `maxRiverPlanY` | `140` | `-64..3200` | **河流高度上限门控**：水面或河床高于该 Y 的河道对世界生成与 `RiverPlanApi` 一律返回无河道 |
+| `maxRiverPlanY` | `140` | `-64..3200` | 河流与湖泊的施工高度上限。水面或河床高于该 Y 时，实际生成、`RiverPlanApi` 与远景预览均返回无水道，恰好等于上限时保留 |
+
+该值是玩家保存的生成规则。设置为 `1` 会限制海平面以上的新河湖施工，配置界面和维护脚本均应保留这个选择。热改后只影响后续查询与新生成区块，已生成地形保留原有状态。
 
 ---
 
@@ -172,3 +174,9 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 
 > [!TIP]
 > 重扫间隔支持 `20..1200` tick，河流高度支持 `-64..3200`。切换页面保留编辑值，点击完成后保存。
+
+## 六、历史配置键核对
+
+当前加载器只读取本页列出的正式键。独立审查列出的 15 个历史键均无读取方，分别是 `watershedSize`、`terrainFit`、`adaptiveGridRead`、`legacyStreamShaping`、`minLengthScope`、`widthFollowsSlope`、`widthFollowsClimate`、`widthVariation`、`depthFollowsTerrain`、`bendAsymmetry`、`channelBars`、`deltaMouths`、`bankFeatures`、`riverSeamAgreement`、`convergeSpills`。保留这些键不会改变当前生成结果。
+
+`generateRivers` 同样不是可保存的配置键。代码中的同名方法返回 `generateStreams || generateLakes`，实际开关应分别修改 `generateStreams` 与 `generateLakes`。板块大小由 `plateSize` 或质量预设决定，历史的 `watershedSize` 不参与计算。本轮只核对读取路径，玩家配置文件由玩家继续维护。

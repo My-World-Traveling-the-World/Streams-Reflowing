@@ -61,7 +61,7 @@ public record Column(
 ```java
 public record Lake(boolean present, int surfaceY, int bedY) {}
 ```
-单个 `(x, z)` 方块列的湖泊查询结果：
+单个 `(x, z)` 方块列的湖泊查询结果，受当前 `maxRiverPlanY` 上限约束。超过上限的湖泊返回 `present = false`，恰好等于上限时保留。
 - `present`：该列是否位于河流引擎生成的湖泊内。
 - `surfaceY` / `bedY`：湖泊水面与湖底 Y 坐标；`present == false` 时两者均为 `Integer.MIN_VALUE`。
 

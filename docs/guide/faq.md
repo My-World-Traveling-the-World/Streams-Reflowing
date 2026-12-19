@@ -28,8 +28,8 @@
 
 ### 4. 为什么高山可能没有河流？
 
-1. **高度门控（`maxRiverPlanY`）**：`StreamsRiverHeightGateMixin` 会拦截水面或河床高于 `maxRiverPlanY`（默认 `140`）的查询，使地形生成与长城/道路将高海拔区视为普通陆地，防止出现悬空瀑布或奇异穿山河槽。可在 `config/plaincraft-streams-prewarm.properties` 中调高 `maxRiverPlanY`（上限 `3200`）。
-2. 远景预览同样按高度筛选，恰好等于上限的水面仍会展示。
+1. 河流与湖泊共用 `maxRiverPlanY` 施工高度上限，默认 `140`。超过上限的水面或河床不会进入实际生成、水文接口或远景预览，恰好等于上限时保留。玩家可在 `config/plaincraft-streams-prewarm.properties` 中设置 `-64..3200` 范围内的高度。
+2. 低于海平面的值也会保存并生效。热改只影响后续查询与新生成区块，已生成的河湖保持原状。
 
 ---
 

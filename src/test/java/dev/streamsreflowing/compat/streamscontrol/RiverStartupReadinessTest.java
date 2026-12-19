@@ -44,6 +44,7 @@ class RiverStartupReadinessTest {
         AtomicInteger calls = new AtomicInteger();
         gate.completeWhen(CompletableFuture.completedFuture(null));
         assertEquals(COMPLETE, gate.publishIfReady(calls::incrementAndGet));
+        assertEquals(COMPLETE, gate.publishIfReady(calls::incrementAndGet));
         assertEquals(1, calls.get());
     }
 
@@ -53,6 +54,19 @@ class RiverStartupReadinessTest {
         AtomicInteger calls = new AtomicInteger();
         gate.disabled();
         assertEquals(DISABLED, gate.publishIfReady(calls::incrementAndGet));
+        assertEquals(DISABLED, gate.publishIfReady(calls::incrementAndGet));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void failedPublicationCanRetryAtTheSecondHook() {
+        RiverStartupReadiness gate = started();
+        gate.completeWhen(CompletableFuture.completedFuture(null));
+        assertThrows(IllegalStateException.class,
+                () -> gate.publishIfReady(() -> { throw new IllegalStateException("发布失败"); }));
+        AtomicInteger calls = new AtomicInteger();
+        assertEquals(COMPLETE, gate.publishIfReady(calls::incrementAndGet));
+        assertEquals(COMPLETE, gate.publishIfReady(calls::incrementAndGet));
         assertEquals(1, calls.get());
     }
 

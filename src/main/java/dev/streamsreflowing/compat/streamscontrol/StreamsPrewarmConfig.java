@@ -24,11 +24,8 @@ public record StreamsPrewarmConfig(
         int startupSamplerThreads,
         int runtimeSamplerThreads,
         int startupPlateWorkers,
-        // River height gate. It is not a prewarm knob, but this properties file is the
-        // mod's single persisted configuration and the config screen is the only place a
-        // player can reach, so the gate lives here instead of in a second file that would
-        // need its own screen section. Default 140 reproduces the previous constant in
-        // StreamsRiverHeightGateMixin exactly.
+        // 河流与湖泊的施工高度上限，由现有性能页保存到预热配置文件。
+        // 查询时读取当前值，允许玩家保留低于海平面的上限。
         int maxRiverPlanY) {
     /**
      * Configuration safety bound, not a Streams/gameplay radius limit.

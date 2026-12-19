@@ -75,3 +75,5 @@ sequenceDiagram
   - 在昂贵的断面下切与流向计算之前，即先检查 `(int) Math.floor(sample.gradeY()) - insetFor(sample.width(), f) > maxRiverPlanY()`；
   - 若水面高度 `waterSurfaceY` 或河床高度 `bedY` 超过配置的 `maxRiverPlanY`（默认 `140`），统一返回 `ColumnPlan.NONE`。
 - 远景按区块读取一次 `maxRiverPlanY`，湖泊与河道相交时先确定最终水面和河床，再沿用相同的高度上限。
+- 湖泊的正式入口 `lakeAt`、`lakeNear`、`lakeSurfaceAt` 与区块早筛 `lakeNearChunk` 同样按水面上限过滤，施工、近岸处理及 `RiverPlanApi.lake` 得到相同结果。地物避让探针缓存原始水位，每次读取时应用当前上限，热改后即可同步更新。
+- 湖出口断面使用原始湖网计算几何，最终查询结果再过高度门，避免仅修改上限就需要重建河网缓存。

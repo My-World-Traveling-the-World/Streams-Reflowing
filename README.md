@@ -29,7 +29,7 @@
 - **完整流体与实体物理**：在保持 `minecraft:water` 原版方块的默认模式下（支持按需切换专用 `streamsreflowing:stream` 流体），提供下游水流推力、船只浮行不沉（`BoatMixin`）、掉落物限速漂流（`ItemEntityMixin`）、水生生物抗流豁免（`EntityFlowMixin` + `ignores_current` 标签）以及音频/气泡/瀑布白浪与漂浮杂物粒子。
 - **开局预热与运行期缓存**：支持进世界前出生点预热、游玩中低优先级后台预热（`StreamsPrewarmService`）、区块生成非阻塞让路（`ChunkStepDefer`），并将水文结果持久化至存档 `streamsreflowing/<dimension>/r.<cx>.<cz>.srn`（`FileNetworkStore` v29）。
 - **主世界严格隔离**：通过 `GenerationRiverRouting` 将河网引擎绑定至主世界 `RandomState`，结构/洞穴回调按世界生成上下文精确匹配，下界与末地绝不创建或混用河网。
-- **河流高度上限门控**：`StreamsRiverHeightGateMixin` 拦截高于 `maxRiverPlanY`（默认 `140`）的水面与河床查询，向地形生成与下游模组统一返回无河道，避免高山悬河与异常跨水。
+- **河湖施工高度上限**由 `maxRiverPlanY`（默认 `140`）统一控制，实际生成、水文接口与远景预览使用相同上限，支持保留低于海平面的玩家设置。
 - **远景几何与联动生态**：通过 `WorldgenPreviewApi` 注册 `"rivers"` 远景几何预览（`Fidelity.GEOMETRY`，只读已就绪邻板、不建板），兼容 Distant Horizons、Sable / SableBeyond、Flowing Fluids、Physics Mod、ReTerraForged 与 C2ME，并在 `河流 → 长城 → 道路` 严格串行链路中首发就绪广播（`RiverReadinessBroadcast`）。
 
 ### 🧪 实验性

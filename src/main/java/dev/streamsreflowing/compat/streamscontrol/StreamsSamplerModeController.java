@@ -1,6 +1,6 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
-import java.lang.reflect.Method;
+import dev.streamsreflowing.core.grid.LowResGrid;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
@@ -113,7 +113,7 @@ public final class StreamsSamplerModeController {
         RUNTIME_PLATE_CACHE_CAPACITY.accumulateAndGet(capacity, Math::max);
     }
 
-    /** Called reflectively by RoadWeaver's Chunky readiness supply controller. */
+    /** 供道路的 Chunky 就绪供给控制器通过兼容入口调用。 */
     public static void setChunkySupplyThreads(int requestedThreads) {
         int desired = requestedThreads <= 0 ? 0 : Math.max(1,
                 Math.min(StreamsRuntimeLoadPolicy.hardMaximumThreads(), requestedThreads));
@@ -135,12 +135,6 @@ public final class StreamsSamplerModeController {
     }
 
     private static void requestSamplerResize(int requestedThreads) {
-        try {
-            Class<?> lowResGrid = Class.forName("dev.streamsreflowing.core.grid.LowResGrid");
-            Method resize = lowResGrid.getMethod("setBackgroundThrottle", int.class);
-            resize.invoke(null, requestedThreads);
-        } catch (ReflectiveOperationException failure) {
-            LOGGER.warn("Could not update Streams Reflowing sampler worker limit", failure);
-        }
+        LowResGrid.setBackgroundThrottle(requestedThreads);
     }
 }

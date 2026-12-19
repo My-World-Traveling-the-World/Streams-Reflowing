@@ -1,8 +1,21 @@
 # 待办任务（TASKS）
 
+## 2026-12-19 河湖高度与启动发布离线修复
+
+- [x] **SR-Y-02**。`lakeAt`、`lakeNear`、`lakeSurfaceAt`、区块湖泊早筛和地物避让探针统一使用 `maxRiverPlanY`。超限湖泊从实际生成、水文接口与预览中同步排除，等于上限和负高度仍按配置保留。探针缓存保存原始水位，热改后重新筛选。
+- [x] **SR-LIFE-01 重复发布子项**。新建世界与 `prepareLevels` 两个入口共用一次成功的就绪发布，发布抛异常时允许第二入口重试。`DISABLED` 继续表示用户关闭预热后的显式放行，状态查询仍返回禁用。同步等待保留河流 → 长城 → 道路的串行前置关系。
+- [x] **SR-CFG-02 读取路径核对**。确认 15 个历史键以及额外的 `generateRivers` 键均无读取方，正式开关是 `generateStreams` 与 `generateLakes`。键名与板块大小说明已补入[配置文档](docs/guide/configuration.md)。客户端已有 `maxRiverPlanY=1` 保留。
+- [x] **SR-CODE-01 小项**。同仓采样限流改为直接调用 `LowResGrid.setBackgroundThrottle`，移除仅两行且无消费者的 CFR 恢复索引 `src/main/java/summary.txt`，修复设备偏好中文注释乱码及高度配置注释。
+- [x] **离线验证**。湖泊超限反例在修复前失败，两个生命周期入口重复发布断言在修复前失败。JDK 21 执行 `test remapJar planContractJar` 成功，119 项测试全部通过，跳过、失败和错误均为 0。日志 `build/verification-river-offline-20261219.log`。
+
+### 仍可离线处理的河流项
+
+- [ ] **SR-LIFE-01 执行器收尾**。核对停服时启动线程池的关闭与下次会话重建，保持已运行共享板块任务的释放语义。
+- [ ] **SR-CODE-01 剩余结构整理**。继续拆除 `StreamsPrewarmService.Access` 的同仓反射，核对 GPU 查询超时与失败回退。`NetworkTracer`、`RiverCarverFeature`、`StreamsConfigFabric`、`OpenCLAccurateProgram` 按职责评估拆分，保留同输入行为对照。
+
 ## 2026-12-19 全仓外审复核与地图优先安排
 
-本轮复核清单见[道路仓统一实施清单](../roadweaver-next/docs/2026-12-19-audit-tasks.md)。最高规划 Y 保留玩家可配置的施工上限语义，当前客户端值不自动恢复。继续核对湖泊生成与预览上限、生命周期及无消费者配置。
+本轮复核清单见[道路仓统一实施清单](../roadweaver-next/docs/2026-12-19-audit-tasks.md)。最高规划 Y 保留玩家可配置的施工上限语义，本轮河流离线进度与剩余项见上方记录。
 
 隔离服保持暂停，开局严格执行河流 → 长城完成并发布保护 → 道路。当前实施道路、河流、长城与必要公共 API，其余生态问题仅保留审查记录。
 
@@ -24,9 +37,8 @@
 
 ## 🟢 低优先级（代码清洁与合规）
 
-- [ ] **修复 `OpenCLDevicePreference.java` 乱码 Javadoc**
-  - 位置：`src/main/java/dev/streamsreflowing/compat/streamscontrol/gpu/OpenCLDevicePreference.java`（第 3–4 行 UTF-8/GBK 混码注释）。
-- [ ] **评估历史恢复辅助文件清理**
-  - 检查仓库内已跟踪的 `src/main/java/summary.txt` 以及未清理构建目录（`_recover/`、`logs/`）的保留策略。
+- [x] **修复 `OpenCLDevicePreference.java` 乱码 Javadoc**，见本轮 `SR-CODE-01`。
+- [ ] **评估历史恢复目录清理**
+  - 检查 `_recover/`、`logs/` 的保留策略，其中 `_recover/libs` 仍是本地兼容构建输入，清理前须保留实际依赖。
 - [ ] **上游授权确认（分发前前置条件）**
   - 若未来需向公共渠道发布构建成品，须先联系原作者 **nicejohn** 获取明确再分发许可。

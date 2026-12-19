@@ -4,6 +4,7 @@
 package dev.streamsreflowing.core;
 
 import dev.streamsreflowing.Constants;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
 import dev.streamsreflowing.core.cache.NetworkStore;
 import dev.streamsreflowing.core.compose.ColumnPlan;
 import dev.streamsreflowing.core.config.StreamsConfig;
@@ -739,7 +740,8 @@ public final class RiverEngine {
 
     private int a(double d, double d2, double d3, double d4, double d5, double d6) {
         // 只搬迁原规则；远景用冻结湖网调用同一个纯函数，不反向启动河网任务。
-        return RiverWaterGeometry.inset(d,d2,d3,d4,d5,d6,this.f.ditchInset(),this::lakeAt);
+        // 原始几何缓存与热改上限无关；施工和预览在查询结果处应用高度门。
+        return RiverWaterGeometry.inset(d,d2,d3,d4,d5,d6,this.f.ditchInset(),this::rawLakeAt);
     }
 
     public ColumnPlan planLean(int n, int n2) {
@@ -795,10 +797,15 @@ public final class RiverEngine {
     }
 
     public boolean lakeNearChunk(int n, int n2, int n3) {
+        return lakeNearChunk(n, n2, n3, StreamsPrewarmConfig.current().maxRiverPlanY());
+    }
+
+    private boolean lakeNearChunk(int n, int n2, int n3, int maxPlanY) {
         double d = (double)n + 8.0;
         double d2 = (double)n2 + 8.0;
         for (PlateKey plateKey : this.i.platesWithin(d, d2, this.f.gridSpacing() + n3)) {
             for (Lake lake : this.baseFor(plateKey).lakes()) {
+                if (lake.level() > maxPlanY) continue;
                 int n4;
                 int n5;
                 int n6 = lake.cellMinX();
@@ -926,24 +933,35 @@ public final class RiverEngine {
         long[] lArray = this.ab.get();
         long[] lArray2 = this.ac.get();
         if (lArray[n3] == l) {
-            return lArray2[n3];
+            return limitVetoProbe(lArray2[n3]);
         }
         long l2 = (long)(n >> 4) << 32 ^ (long)(n2 >> 4) & 0xFFFFFFFFL;
         long[] lArray3 = this.ad.get();
         if (lArray3[0] != l2) {
             lArray3[1] = this.corridorTouchesChunk(n >> 4 << 4, n2 >> 4 << 4) ? 1L : 0L;
-            lArray3[2] = this.lakeNearChunk(n >> 4 << 4, n2 >> 4 << 4, 8) ? 1L : 0L;
+            lArray3[2] = this.lakeNearChunk(n >> 4 << 4, n2 >> 4 << 4, 8, Integer.MAX_VALUE) ? 1L : 0L;
             lArray3[0] = l2;
         }
         int n4 = Integer.MIN_VALUE;
         if (lArray3[1] != 0L && (riverSample = this.b((double)n + 0.5, (double)n2 + 0.5, this.n)) != null && riverSample.distance() <= riverSample.width()) {
             n4 = Math.max(this.f.seaLevel() - 1, (int)Math.floor(riverSample.gradeY()) - RiverEngine.insetFor(riverSample.width(), this.f));
         }
-        int n5 = lArray3[2] != 0L ? this.lakeSurfaceAt(n, n2) : Integer.MIN_VALUE;
+        Lake lake = lArray3[2] != 0L ? rawLakeAt(n, n2) : null;
+        int n5 = lake == null ? Integer.MIN_VALUE : lake.level();
         long l3 = (long)n5 << 32 | (long)n4 & 0xFFFFFFFFL;
         lArray[n3] = l;
         lArray2[n3] = l3;
-        return l3;
+        return limitVetoProbe(l3);
+    }
+
+    /** 缓存原始水位，在每次读取时按当前上限过滤，热改后无需重算河网。 */
+    private static long limitVetoProbe(long probe) {
+        int maxPlanY = StreamsPrewarmConfig.current().maxRiverPlanY();
+        int lakeY = (int) (probe >> 32);
+        int riverY = (int) probe;
+        if (lakeY > maxPlanY) lakeY = Integer.MIN_VALUE;
+        if (riverY > maxPlanY) riverY = Integer.MIN_VALUE;
+        return (long) lakeY << 32 | (long) riverY & 0xFFFFFFFFL;
     }
 
     public int lakeSurfaceAt(int n, int n2) {
@@ -952,6 +970,12 @@ public final class RiverEngine {
     }
 
     public Lake lakeAt(int n, int n2) {
+        Lake lake = rawLakeAt(n, n2);
+        return lake != null && lake.level() <= StreamsPrewarmConfig.current().maxRiverPlanY() ? lake : null;
+    }
+
+    /** 湖出口的几何计算保留原始水网，已缓存的河道不随上限热改而失效。 */
+    private Lake rawLakeAt(int n, int n2) {
         double d = (double)n + 0.5;
         double d2 = (double)n2 + 0.5;
         Lake lake = null;
@@ -972,7 +996,7 @@ public final class RiverEngine {
             if (lake2 == null || lake != null && lake2.level() >= lake.level()) continue;
             lake = lake2;
         }
-        return lake;
+        return lake != null && lake.level() <= StreamsPrewarmConfig.current().maxRiverPlanY() ? lake : null;
     }
 
     public boolean isPlateCached(PlateKey plateKey) {
