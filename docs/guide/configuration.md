@@ -170,5 +170,5 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 - **第 1 页（游戏与预热范围）**：`generateStreams`、`terrainAccuracyLevel`、`gpuTerrainSampling`、`boatsFloatOnFlowingWater`、`streamBubbles`、`particlesOnVanillaWater`、`streamDebris`、`loadingNotice`、`runtimeEnabled`、`startupRadiusChunks`、`runtimeRadiusChunks`。
 - **第 2 页（性能与调度）**：`enabled`、`runtimeStrideChunks`、`runtimeScanIntervalTicks`、`startupSamplerThreads`、`runtimeSamplerThreads`、`startupPlateWorkers`、`maxRiverPlanY`。
 
-> [!WARNING]
-> **当前界面已知缺陷**：第 2 页的 `重扫间隔（tick）`（`scanIntervalField`）与 `河流高度上限（Y）`（`maxRiverPlanYField`）两个输入框目前存在 1 字符长度限制（`setMaxLength(1)`）缺陷，无法在 UI 中输入多位数（详见 [已知问题](../maintenance/known-issues.md#1-配置界面多位数输入框被截断为-1-字符)）。修改这两个数值请直接编辑 `config/plaincraft-streams-prewarm.properties`。
+> [!TIP]
+> 重扫间隔支持 `20..1200` tick，河流高度支持 `-64..3200`。切换页面保留编辑值，点击完成后保存。

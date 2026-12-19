@@ -38,6 +38,29 @@ public record StreamsPrewarmConfig(
     // No longer the old 512-chunk gameplay limit. This is only an input guard;
     // the actual workload is bounded dynamically by MAX_PREWARM_PLATES below.
     public static final int MAX_PREWARM_RADIUS_CHUNKS = 8192;
+    public static final IntRange SCAN_TICKS = new IntRange(20, 1200);
+    public static final IntRange RIVER_PLAN_Y = new IntRange(-64, 3200);
+
+    /** 配置读取、输入框长度与保存统一使用数值范围。负号也占一位。 */
+    public record IntRange(int min, int max) {
+        public int clamp(int value) {
+            return Math.clamp(value, min, max);
+        }
+
+        public int inputLength() {
+            return Math.max(Integer.toString(min).length(), Integer.toString(max).length());
+        }
+
+        public boolean accepts(String text) {
+            // 允许输入中的空串和单个负号，提交时未完成的输入沿用上次值。
+            int start = min < 0 && text.startsWith("-") ? 1 : 0;
+            for (int i = start; i < text.length(); i++) {
+                if (!Character.isDigit(text.charAt(i))) return false;
+            }
+            return true;
+        }
+    }
+
     public static final int MAX_PREWARM_PLATES = 300_000;
     private static final Logger LOGGER = LoggerFactory.getLogger("PlainCraft Streams Safety");
     private static final String FILE_NAME = "plaincraft-streams-prewarm.properties";
@@ -216,11 +239,11 @@ public record StreamsPrewarmConfig(
                 runtimeRadius,
                 runtimeStride,
                 // 0.1.68：默认 100(5 秒) -> 1200(60 秒)；上限本就是 1200，无需改动。
-                integer(properties, "runtimeScanIntervalTicks", 1200, 20, 1200),
+                integer(properties, "runtimeScanIntervalTicks", 1200, SCAN_TICKS.min(), SCAN_TICKS.max()),
                 startupProfile.samplerThreads(),
                 integer(properties, "runtimeSamplerThreads", 2, 1, Math.min(8, processors)),
                 startupProfile.plateWorkers(),
-                integer(properties, "maxRiverPlanY", 140, -64, 3200));
+                integer(properties, "maxRiverPlanY", 140, RIVER_PLAN_Y.min(), RIVER_PLAN_Y.max()));
     }
 
     private static StreamsPrewarmConfig defaults() {

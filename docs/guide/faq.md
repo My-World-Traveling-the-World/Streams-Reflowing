@@ -26,16 +26,16 @@
 
 ---
 
-### 4. 为什么高山山顶或高空地形没有生成河流（而远景预览或水文理论上可能存在）？
+### 4. 为什么高山可能没有河流？
 
 1. **高度门控（`maxRiverPlanY`）**：`StreamsRiverHeightGateMixin` 会拦截水面或河床高于 `maxRiverPlanY`（默认 `140`）的查询，使地形生成与长城/道路将高海拔区视为普通陆地，防止出现悬空瀑布或奇异穿山河槽。可在 `config/plaincraft-streams-prewarm.properties` 中调高 `maxRiverPlanY`（上限 `3200`）。
-2. **已知限制**：`RiverPreview` 目前未同步应用 `maxRiverPlanY`，因此在极高山区可能出现远景几何预览有河但实际走近无河的现象（见 [已知问题](../maintenance/known-issues.md#3-远景预览未应用-maxriverplany-高度门控)）。
+2. 远景预览同样按高度筛选，恰好等于上限的水面仍会展示。
 
 ---
 
-### 5. 配置界面里无法在「重扫间隔」或「河流高度上限」输入超过 1 位的数字怎么办？
+### 5. 如何修改重扫间隔和河流高度？
 
-这是当前版本 `StreamsUnifiedConfigScreen` 的已知输入长度限制缺陷（详见 [已知问题](../maintenance/known-issues.md#1-配置界面多位数输入框被截断为-1-字符)）。请直接关闭游戏或回到标题页，用文本编辑器打开 `config/plaincraft-streams-prewarm.properties` 修改 `runtimeScanIntervalTicks`（默认 `1200`）与 `maxRiverPlanY`（默认 `140`），保存后重启生效。
+进入设置第 2 页，输入重扫间隔（20 至 1200 tick）和高度（-64 至 3200），点击完成保存。旧包遇到输入截断时，可在游戏关闭后编辑 `config/plaincraft-streams-prewarm.properties`。
 
 ---
 

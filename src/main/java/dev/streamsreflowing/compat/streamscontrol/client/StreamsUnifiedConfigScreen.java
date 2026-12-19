@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.IntRange;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -30,8 +31,7 @@ import net.minecraft.network.chat.Component;
 public final class StreamsUnifiedConfigScreen extends Screen {
     private static final int PAGE_GAMEPLAY = 0;
     private static final int PAGE_PERFORMANCE = 1;
-    /** Mirrors StreamsRiverHeightGateMixin's own bound; the properties reader clamps to the same range. */
-    private static final int MAX_RIVER_PLAN_Y = 3200;
+    private static final IntRange RADIUS = new IntRange(0, StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS);
 
     private record FieldLabel(Component text, AbstractWidget widget) {}
 
@@ -46,7 +46,8 @@ public final class StreamsUnifiedConfigScreen extends Screen {
     private boolean vanillaWhitewater;
     private boolean floatingDebris;
     private boolean loadingNotice;
-    private StreamsPrewarmConfig prewarmConfig;
+    private int startupRadiusChunks;
+    private int runtimeRadiusChunks;
     private int runtimeStrideChunks;
     private int runtimeScanIntervalTicks;
     private int startupSamplerThreads;
@@ -74,7 +75,9 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         this.vanillaWhitewater = StreamsConfigFabric.particlesOnVanillaWater();
         this.floatingDebris = StreamsConfigFabric.streamDebris();
         this.loadingNotice = StreamsConfigFabric.loadingNotice();
-        this.prewarmConfig = StreamsPrewarmConfig.reload();
+        var prewarmConfig = StreamsPrewarmConfig.reload();
+        this.startupRadiusChunks = prewarmConfig.startupRadiusChunks();
+        this.runtimeRadiusChunks = prewarmConfig.runtimeRadiusChunks();
         this.gpuTerrainSampling = prewarmConfig.gpuTerrainSampling();
         this.runtimeEnabled = prewarmConfig.runtimeEnabled();
         this.startupEnabled = prewarmConfig.enabled();
@@ -82,15 +85,17 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         // StreamsStartupHardwareProfile, stride is clamped against the runtime radius), so
         // the record no longer carries what the player actually wrote in the file.
         this.runtimeStrideChunks = StreamsPrewarmConfig.rawInt("runtimeStrideChunks", 128);
-        this.runtimeScanIntervalTicks = StreamsPrewarmConfig.rawInt("runtimeScanIntervalTicks", 1200);
+        this.runtimeScanIntervalTicks = prewarmConfig.runtimeScanIntervalTicks();
         this.startupSamplerThreads = StreamsPrewarmConfig.rawInt("startupSamplerThreads", 0);
         this.runtimeSamplerThreads = StreamsPrewarmConfig.rawInt("runtimeSamplerThreads", 2);
         this.startupPlateWorkers = StreamsPrewarmConfig.rawInt("startupPlateWorkers", 0);
-        this.maxRiverPlanY = StreamsPrewarmConfig.rawInt("maxRiverPlanY", 140);
+        this.maxRiverPlanY = prewarmConfig.maxRiverPlanY();
     }
 
     @Override
     protected void init() {
+        // 翻页、缩放都会重建控件，先收回当前页的编辑值。
+        readFieldsBack();
         fieldLabels.clear();
         startupRadius = null;
         runtimeRadius = null;
@@ -216,13 +221,11 @@ public final class StreamsUnifiedConfigScreen extends Screen {
 
         int fieldWidth = Math.min(110, Math.max(70, controlWidth / 3));
         startupRadius = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.startup_radius", prewarmConfig.startupRadiusChunks(),
-                StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS);
+                "plaincraft.streams.startup_radius", startupRadiusChunks, RADIUS);
         y += fieldRowStep;
 
         runtimeRadius = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.runtime_radius", prewarmConfig.runtimeRadiusChunks(),
-                StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS);
+                "plaincraft.streams.runtime_radius", runtimeRadiusChunks, RADIUS);
         y += fieldRowStep;
 
         return y;
@@ -230,7 +233,7 @@ public final class StreamsUnifiedConfigScreen extends Screen {
 
     private int buildPerformancePage(int x, int y, int controlWidth, int buttonHeight, int fieldRowStep) {
         int fieldWidth = Math.min(110, Math.max(70, controlWidth / 3));
-        int maxThreads = Math.max(1, Runtime.getRuntime().availableProcessors());
+        IntRange threads = new IntRange(0, Runtime.getRuntime().availableProcessors());
 
         CycleButton<Boolean> startupButton = CycleButton.onOffBuilder(startupEnabled).create(
                 x, y, controlWidth, buttonHeight,
@@ -241,44 +244,40 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         y += fieldRowStep;
 
         runtimeStrideField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.runtime_stride", runtimeStrideChunks,
-                StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS);
+                "plaincraft.streams.runtime_stride", runtimeStrideChunks, RADIUS);
         y += fieldRowStep;
 
         scanIntervalField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.scan_interval", runtimeScanIntervalTicks, 4);
+                "plaincraft.streams.scan_interval", runtimeScanIntervalTicks, StreamsPrewarmConfig.SCAN_TICKS);
         y += fieldRowStep;
 
         startupSamplersField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.startup_samplers", startupSamplerThreads, maxThreads);
+                "plaincraft.streams.startup_samplers", startupSamplerThreads, threads);
         y += fieldRowStep;
 
         runtimeSamplersField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.runtime_samplers", runtimeSamplerThreads, maxThreads);
+                "plaincraft.streams.runtime_samplers", runtimeSamplerThreads, threads);
         y += fieldRowStep;
 
         plateWorkersField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.plate_workers", startupPlateWorkers, maxThreads);
+                "plaincraft.streams.plate_workers", startupPlateWorkers, threads);
         y += fieldRowStep;
 
         maxRiverPlanYField = numberField(x, y, controlWidth, fieldWidth, buttonHeight,
-                "plaincraft.streams.max_river_plan_y", maxRiverPlanY,
-                Integer.toString(MAX_RIVER_PLAN_Y).length());
+                "plaincraft.streams.max_river_plan_y", maxRiverPlanY, StreamsPrewarmConfig.RIVER_PLAN_Y);
         y += fieldRowStep;
 
         return y;
     }
 
     private EditBox numberField(int x, int y, int controlWidth, int fieldWidth, int buttonHeight,
-                                String key, int value, int maxValue) {
+                                String key, int value, IntRange range) {
         EditBox field = new EditBox(this.font, x + controlWidth - fieldWidth, y, fieldWidth, buttonHeight,
                 Component.translatable(key));
         field.setEditable(true);
-        field.setValue(Integer.toString(value));
-        field.setFilter(StreamsUnifiedConfigScreen::isUnsignedInteger);
-        // Length of the largest accepted number, so a 4-digit scan interval (max 1200) is
-        // not silently truncated to two characters.
-        field.setMaxLength(Integer.toString(Math.max(1, maxValue)).length());
+        field.setFilter(range::accepts);
+        field.setMaxLength(range.inputLength());
+        field.setValue(Integer.toString(range.clamp(value)));
         field.setTooltip(Tooltip.create(Component.translatable(key + ".tooltip")));
         addRenderableWidget(field);
         fieldLabels.add(new FieldLabel(Component.translatable(key), field));
@@ -286,17 +285,13 @@ public final class StreamsUnifiedConfigScreen extends Screen {
     }
 
     private void switchPage() {
-        readFieldsBack();
         page = page == PAGE_GAMEPLAY ? PAGE_PERFORMANCE : PAGE_GAMEPLAY;
         this.rebuildWidgets();
     }
 
-    /**
-     * Copies the text boxes into the screen fields. Widgets are destroyed on every
-     * {@code init()}, so a half-typed value (or a page switch) would otherwise silently
-     * revert to whatever the fields held when the screen opened.
-     */
     private void readFieldsBack() {
+        startupRadiusChunks = parseOr(startupRadius, startupRadiusChunks);
+        runtimeRadiusChunks = parseOr(runtimeRadius, runtimeRadiusChunks);
         runtimeStrideChunks = parseOr(runtimeStrideField, runtimeStrideChunks);
         runtimeScanIntervalTicks = parseOr(scanIntervalField, runtimeScanIntervalTicks);
         startupSamplerThreads = parseOr(startupSamplersField, startupSamplerThreads);
@@ -353,8 +348,8 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         client.put("loadingNotice", Boolean.toString(loadingNotice));
         StreamsConfigFabric.setValues(common, client);
 
-        int startup = parseRadius(startupRadius, prewarmConfig.startupRadiusChunks());
-        int runtime = parseRadius(runtimeRadius, prewarmConfig.runtimeRadiusChunks());
+        int startup = RADIUS.clamp(startupRadiusChunks);
+        int runtime = RADIUS.clamp(runtimeRadiusChunks);
         int processors = Math.max(1, Runtime.getRuntime().availableProcessors());
 
         // Clamps mirror StreamsPrewarmConfig.from(), which would otherwise silently
@@ -362,11 +357,11 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         // value the loader will reject.
         int stride = Math.max(1, Math.min(StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS, runtimeStrideChunks));
         if (runtime > 0) stride = Math.min(stride, runtime);
-        int scanInterval = Math.max(20, Math.min(1200, runtimeScanIntervalTicks));
+        int scanInterval = StreamsPrewarmConfig.SCAN_TICKS.clamp(runtimeScanIntervalTicks);
         int startupThreads = Math.max(0, Math.min(processors, startupSamplerThreads));
         int runtimeThreads = Math.max(1, Math.min(Math.min(8, processors), runtimeSamplerThreads));
         int plateWorkers = Math.max(0, Math.min(Math.min(12, processors), startupPlateWorkers));
-        int planY = Math.max(0, Math.min(MAX_RIVER_PLAN_Y, maxRiverPlanY));
+        int planY = StreamsPrewarmConfig.RIVER_PLAN_Y.clamp(maxRiverPlanY);
 
         Map<String, String> prewarm = new LinkedHashMap<>();
         prewarm.put("enabled", Boolean.toString(startupEnabled));
@@ -377,32 +372,14 @@ public final class StreamsUnifiedConfigScreen extends Screen {
         prewarm.put("startupPlateWorkers", Integer.toString(plateWorkers));
         prewarm.put("maxRiverPlanY", Integer.toString(planY));
 
-        prewarmConfig = StreamsPrewarmConfig.saveUiSettings(startup, runtime,
+        StreamsPrewarmConfig.saveUiSettings(startup, runtime,
                 gpuTerrainSampling, runtimeEnabled, prewarm);
         onClose();
-    }
-
-    private static int parseRadius(EditBox field, int fallback) {
-        if (field == null) return fallback;
-        try {
-            return Math.max(0, Math.min(StreamsPrewarmConfig.MAX_PREWARM_RADIUS_CHUNKS,
-                    Integer.parseInt(field.getValue())));
-        } catch (NumberFormatException ignored) {
-            return fallback;
-        }
     }
 
     private void drawFieldLabel(GuiGraphics graphics, Component label, int x, AbstractWidget field) {
         int y = field.getY() + (field.getHeight() - this.font.lineHeight) / 2;
         graphics.drawString(this.font, label, x, y, 0xffffff, false);
-    }
-
-    private static boolean isUnsignedInteger(String value) {
-        if (value == null || value.isEmpty()) return true;
-        for (int i = 0; i < value.length(); i++) {
-            if (!Character.isDigit(value.charAt(i))) return false;
-        }
-        return true;
     }
 
     private static Component qualityName(QualityPreset preset) {

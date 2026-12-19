@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-18 配置和远景修复
+
+- B01 将扫描间隔和高度输入框的长度从数值范围推导，允许高度为负。翻页、窗口缩放和保存都先读取当前页，包括两项预热半径。
+- B09 按区块冻结高度上限，水面与河床均在上限内才发布远景柱。引擎标识和高度共同组成修订号。预览继续只读已发布河网。
+- 本机代理交由用户级 Gradle 配置。JDK 21 执行 `gradlew --offline --max-workers=2 test remapJar planContractJar` 成功，JUnit 115 项全部通过，含多位输入限制、负号与湖河交界边界。契约包为最新状态，本地 `streamsreflowing-2.12.8-fix19.jar` SHA-256 为 `158BD8DE8391857E34F33FB5951EA500AA7CA84C3E7C90C9C299BE129696AED5`。
+- 实机待验收项见[任务清单](TASKS.md)。合装严格按河流、长城、道路顺序启动。
+
 ## 来源与分发边界
 
 上游是 **nicejohn** 的 StreamsReflowing `2.12.8`（Minecraft `1.21.1` Fabric），模组元数据声明 **All Rights Reserved**。本仓库用于适配开发与源码维护，派生源码和成品的公开分发须获原作者明确授权。

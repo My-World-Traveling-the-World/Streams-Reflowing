@@ -40,9 +40,7 @@
 ### ⚠️ 已知限制
 
 - **仅支持主世界**：设计上只在 `minecraft:overworld` 生成河流与湖泊；`/streams` 世界诊断指令在非主世界会直接拒绝。
-- **配置界面双字段输入截断**：`StreamsUnifiedConfigScreen` 第 2 页的 `runtimeScanIntervalTicks` 与 `maxRiverPlanY` 文本框存在 `setMaxLength(1)` 截断缺陷，当前需直接编辑 `config/plaincraft-streams-prewarm.properties` 修改多位数值（详见[已知问题](docs/maintenance/known-issues.md)）。
-- **远景预览未应用高度上限**：`RiverPreview` 当前直接读取 `RiverNetwork`，尚未执行 `maxRiverPlanY` 高度门控，高海拔区域可能出现预览与实际区块不一致。
-- **`2.12.8-fix19` 实机整包待验**：`fix19` 已通过 112 项 JUnit 回归与 `remapJar` / `planContractJar` 构建，尚未在完整客户端整合包中启动验收（详见[开发交接](HANDOFF.md)与[待办任务](TASKS.md)）。
+- **`2.12.8-fix19` 实机整包待验**：`fix19` 已通过 115 项 JUnit 回归与 `remapJar` / `planContractJar` 构建，尚未在完整客户端整合包中启动验收（详见[开发交接](HANDOFF.md)与[待办任务](TASKS.md)）。
 
 ---
 
@@ -72,7 +70,7 @@
 | [Worldgen 接入与序贯流程](docs/integration/world-generation.md) | 生命周期时序、`RiverReadinessBroadcast` 与 `WorldgenPreviewApi` |
 | [RiverPlanApi 开发文档](docs/api/README.md) | 只读水文契约、`planContractJar` 引入方式与调用示例 |
 | [系统架构与生命周期](docs/architecture/overview.md) | 核心模块划分、预热状态机、缓存与性能策略 |
-| [构建与测试](docs/development/building.md) | JDK 21 + Gradle 9.4.1 构建、`compat-inputs` 与 112 项 JUnit |
+| [构建与测试](docs/development/building.md) | JDK 21 + Gradle 9.4.1 构建、`compat-inputs` 与 115 项 JUnit |
 | [已知问题](docs/maintenance/known-issues.md) | 已确认的代码缺陷、策略限制与技术债记录 |
 | [开发交接](HANDOFF.md) / [待办任务](TASKS.md) | 版本演进记录、核验边界与待推进事项 |
 

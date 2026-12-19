@@ -16,7 +16,7 @@
 > [!WARNING]
 > **Windows 非 ASCII 路径与代理提示**：
 > 1. 当项目路径包含中文等非 ASCII 字符时，`gradle/windows-test-classpath.gradle` 会自动生成带 `Class-Path` 清单的临时 `classpath.jar` 桥接器以规避 Java 21 argfile 代码页截断问题。
-> 2. 当前仓库 `gradle.properties` 包含本地代理设置（`127.0.0.1:7897`），若你的开发机未使用该端口代理，构建联网阶段可能超时，请在本地按需通过命令行参数或环境变量覆盖（详见[已知问题](../maintenance/known-issues.md#2-gradleproperties-硬编码本地代理)）。
+> 2. 如需代理，请在个人 `~/.gradle/gradle.properties` 中设置 HTTP 和 HTTPS 代理。
 
 ---
 
@@ -70,7 +70,7 @@ Gradle 会使用 `tiny-remapper` 自动将其从 `intermediary` 重映射为 `na
 
 ### 测试基线说明
 - `build.gradle` 设置了 `failOnNoDiscoveredTests = true`，确保测试入口不会因零发现而静默假绿。
-- 当前代码基线（`2.12.8-fix19`）在本地记录的 JUnit 回归数为 **112 项全部通过（0 失败、0 跳过、0 错误）**，覆盖以下核心领域：
+- 当前代码基线（`2.12.8-fix19`）在本地记录的 JUnit 回归数为 **115 项全部通过（0 失败、0 跳过、0 错误）**，覆盖以下核心领域：
   - API 契约与世界生命周期隔离：`RiverPlanApiTest`、`WorldBoundRiverSessionTest`、`RiverStartupReadinessTest`、`RiverStartupSessionTest`、`RiverStartupWiringTest`、`RuntimePrewarmQueueTest`、`StartupProgressUiTest`
   - 河网核心与缓存：`PlateRiverCacheTest`、`RiverEnginePlateRequestTest`、`RiverCorridorCoverageTest`、`RiverPreviewTest`、`LowResHybridGridTest`、`WholePlateFixtureTest`
   - 查询与对拍：`FineLakeRefinerTest`、`NearestRiverIndexEquivalenceTest`、`RiverCandidateCollectorTest`、`RiverPrimitivesTest`、`RiverStreamingQueryTest`、`TouchedCellMaskTest`

@@ -58,7 +58,7 @@ sequenceDiagram
 在 `StreamsReflowingFabric.onInitialize()` 注册 `WorldgenPreviewApi.register("rivers", RiverPreviewProvider::peek)`：
 - **严格只读，零建板**：`engineIfPresent(level)` 与 `engine.peekPreview(cx, cz)` 仅读取当前世界内存中已就绪邻板的冻结引用（`RiverPreview`）；任一所需邻板未就绪即返回 `WorldgenPreviewApi.Chunk.unavailable()`，绝不认领建板任务、不等待 `Future`、也不触发磁盘读取。
 - **输出语义**：返回 `Fidelity.GEOMETRY`，河床写入 `minecraft:gravel`、水面写入 `minecraft:water`、水面以上至 `getMaxBuildHeight()` 写入 `minecraft:air`；真实河岸材质、植被与结构防护仍由实际区块生成权威覆盖。
-- **会话与修订号**：使用 `"river-session-" + System.identityHashCode(engine)` 标识快照所属引擎实例，并在返回前再次校验 `engineIfPresent(level) == engine` 防止并发卸载串档。
+- **会话与修订号**由引擎实例标识和本次区块预览的高度上限组成。返回前再次检查该世界的引擎实例，避免跨会话复用。
 
 ---
 
@@ -74,4 +74,4 @@ sequenceDiagram
 - `StreamsRiverHeightGateMixin` 注入 `RiverEngine` 的 `plan`、`planLean`、`altPlan` 及内部工作方法 `a(double, double, RiverSample, boolean)`：
   - 在昂贵的断面下切与流向计算之前，即先检查 `(int) Math.floor(sample.gradeY()) - insetFor(sample.width(), f) > maxRiverPlanY()`；
   - 若水面高度 `waterSurfaceY` 或河床高度 `bedY` 超过配置的 `maxRiverPlanY`（默认 `140`），统一返回 `ColumnPlan.NONE`。
-- 由此保证世界生成雕琢、长城选线以及 RoadWeaver 桥梁规划在高海拔处看到完全一致的「无河道」结果（远景 `RiverPreview` 的已知差异见[已知问题](../maintenance/known-issues.md#3-远景预览未应用-maxriverplany-高度门控)）。
+- 远景按区块读取一次 `maxRiverPlanY`，湖泊与河道相交时先确定最终水面和河床，再沿用相同的高度上限。

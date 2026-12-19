@@ -6,6 +6,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 /** 冻结水系正对照必须真命中，远景深度遵守河床与水面方向。 */
 class RiverPreviewTest {
+    @Test void heightGateUsesFinalWaterAndHonorsEquality() {
+        var segments = List.of(new RiverSegment(-32, 0, 143, 3, 32, 0, 143, 3));
+        var key = new PlateKey(0, 0);
+        var network = new RiverNetwork(key, segments, new NearestRiverIndex(segments, 24, 16, 1.4), List.of());
+        var high = new RiverPreview(List.of(network), List.of(), 32, 63, .5, 2);
+        assertFalse(high.column(0, 0).present());
+        var raised = new RiverPreview(List.of(network), List.of(), 32, 63, .5, 2, 141);
+        assertEquals(141, raised.column(0, 0).water());
+        var lake = new Lake(140, 4, 1, 0, 0, 1, 1, new long[]{1L});
+        var outlet = new RiverNetwork(key, segments, new NearestRiverIndex(segments, 24, 16, 1.4), List.of(lake));
+        var merged = new RiverPreview(List.of(network), List.of(outlet), 32, 63, .5, 2, 140);
+        assertEquals(new RiverPreview.Column(true, 136, 140), merged.column(0, 0));
+        var limited = new RiverPreview(List.of(), List.of(outlet), 32, 63, .5, 2, 139);
+        assertFalse(limited.column(0, 0).present());
+    }
+
     @Test void frozenRiverHasBedBelowWaterAndOutsideIsEmpty() {
         var segments=List.of(new RiverSegment(-32,0,80,3,32,0,80,3));
         var network=new RiverNetwork(new PlateKey(0,0),segments,new NearestRiverIndex(segments,24,16,1.4),List.of());

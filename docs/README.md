@@ -29,5 +29,5 @@
 - [性能与缓存机制](architecture/performance.md) — `PlateRiverCache`、`FileNetworkStore` v29、`StreamsRuntimeLoadPolicy` 滞回调度与 OpenCL 策略
 
 ### 🛠️ 构建与维护
-- [构建与测试](development/building.md) — JDK 21、Gradle 9.4.1、`plaincraft-worldgen-api`、`compat-inputs` 与 112 项 JUnit 测试
-- [已知问题与技术债](maintenance/known-issues.md) — 配置界面 1 字符截断缺陷、代理配置、预览高度门差异与待验收项
+- [构建与测试](development/building.md) — JDK 21、Gradle 9.4.1、`plaincraft-worldgen-api`、`compat-inputs` 与 115 项 JUnit 测试
+- [已知问题与技术债](maintenance/known-issues.md) — 待实机验收项与历史残留

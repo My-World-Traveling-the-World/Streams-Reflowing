@@ -1,12 +1,19 @@
 package dev.streamsreflowing.core;
 
 import java.util.List;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
 import dev.streamsreflowing.core.river.RiverNetwork;
 import dev.streamsreflowing.core.river.RiverSample;
 import dev.streamsreflowing.core.river.Lake;
 
 /** 冻结已发布邻板引用，远景查询不会启动建板或等待future。 */
-public record RiverPreview(List<RiverNetwork> rivers,List<RiverNetwork> lakes,double radius,int seaLevel,double depth,double inset) {
+public record RiverPreview(List<RiverNetwork> rivers,List<RiverNetwork> lakes,double radius,int seaLevel,double depth,double inset,int maxRiverPlanY) {
+    /** 一次区块预览只读取一次高度上限，避免热更新把同一区块切成两套规则。 */
+    public RiverPreview(List<RiverNetwork> rivers, List<RiverNetwork> lakes, double radius, int seaLevel,
+                        double depth, double inset) {
+        this(rivers, lakes, radius, seaLevel, depth, inset, StreamsPrewarmConfig.current().maxRiverPlanY());
+    }
+    private static final Column EMPTY = new Column(false, Integer.MIN_VALUE, Integer.MIN_VALUE);
     public RiverPreview {rivers=List.copyOf(rivers);lakes=List.copyOf(lakes);}
     public record Column(boolean present,int bed,int water) {}
     public Column column(int x,int z) {
@@ -25,7 +32,9 @@ public record RiverPreview(List<RiverNetwork> rivers,List<RiverNetwork> lakes,do
                 water=lake.level();bed=water-Math.max(1,lake.digDepth());
             }
         }
-        return new Column(water!=Integer.MIN_VALUE,bed,water);
+        // 湖泊与河道可能重叠，按实际采用的水面和河床决定是否发布。
+        if (water == Integer.MIN_VALUE || water > maxRiverPlanY || bed > maxRiverPlanY) return EMPTY;
+        return new Column(true, bed, water);
     }
     private Lake lakeAt(int x,int z) {
         Lake lowest=null;

@@ -24,6 +24,6 @@ public final class RiverPreviewProvider {
         }
         if(StreamsWorldgen.engineIfPresent(level)!=engine)return WorldgenPreviewApi.Chunk.unavailable();
         return new WorldgenPreviewApi.Chunk(runs.isEmpty()?WorldgenPreviewApi.State.EMPTY:WorldgenPreviewApi.State.READY,
-                WorldgenPreviewApi.Fidelity.GEOMETRY,"river-session-"+System.identityHashCode(engine),runs);
+                WorldgenPreviewApi.Fidelity.GEOMETRY,"river-session-"+System.identityHashCode(engine)+"-maxY-"+preview.maxRiverPlanY(),runs);
     }
 }
