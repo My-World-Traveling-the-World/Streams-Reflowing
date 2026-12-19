@@ -1,5 +1,15 @@
 # 河流开发指南与交接
 
+## 2026-12-19 客户端部署
+
+北京时间 10 时 34 分，按维护者授权替换 WAYFARING 实例中已启用的本模组包，部署后完整 SHA-256 与构建产物一致。启用 JAR 总数仍为 524，其他文件的名称、大小及修改时间逐项一致。隔离服暂停，游戏启动和实际运行验证待安排。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `streamsreflowing-2.12.8-fix19.jar` | 3362215 | `158BD8DE8391857E34F33FB5951EA500AA7CA84C3E7C90C9C299BE129696AED5` |
+
+回滚旧包收于工作区 `_audit/client-mod-deploy-20261219-103455/previous-six.zip`，同目录 `manifest.json` 记录六包前后摘要及安装核对。备份位于客户端 `mods` 之外。按当前启用清单更新，保留禁用和缺席项目。
+
 > 本文件按时间倒序保留各轮开发、验证、负控变异与构建记录。本地私人目录路径已作脱敏处理；来源边界与公开构建方法见下方专节及 [构建文档](docs/development/building.md)。
 
 [项目介绍](README.md) · [更新日志](CHANGELOG.md) · [待办任务](TASKS.md) · [已知问题](docs/maintenance/known-issues.md)
