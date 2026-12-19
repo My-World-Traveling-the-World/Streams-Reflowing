@@ -1,9 +1,5 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,6 +21,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import net.minecraft.core.BlockPos;
 import net.shiroha233.roadweaver.api.outgoing.RiverReadinessBroadcast;
 import net.minecraft.server.MinecraftServer;
@@ -45,7 +44,7 @@ public final class StreamsPrewarmService {
      * （ServerPlanningHooks 的 {@code tick++ % 1200 == 0}，首次在 tick=0）。
      * 本服务的 {@code SERVER_TICKS.incrementAndGet() % 1200} 首次在 tick=1200，
      * 与 RoadWeaver 自第二个周期起完全同帧 —— 两者在同 tick 叠加玩家回填 +
-     * 覆盖推进 + 河流 plate 反射枚举，是游玩掉帧的一个来源。加 600 tick 偏移
+     * 覆盖推进 + 河流 plate 枚举，是游玩掉帧的一个来源。加 600 tick 偏移
      * 把本服务的扫描错开到半周期（600/1800/3000...），与 RoadWeaver 的
      * 0/1200/2400... 完全错开，消除同帧双重扫描。</p>
      */
@@ -85,10 +84,7 @@ public final class StreamsPrewarmService {
     /** 保存窗口深度计数:>0 表示服务端正在写盘(含嵌套调用)。 */
     private static final AtomicInteger SAVING_DEPTH = new AtomicInteger();
     private static final ConcurrentHashMap<ServerLevel, WorldState> STATES = new ConcurrentHashMap<>();
-    private static volatile Access access;
-    private static volatile boolean accessInitialized;
-    private static volatile ExecutorService startupExecutor;
-    private static volatile int startupExecutorWorkers;
+    private static final StartupExecutorPool STARTUP_EXECUTOR = new StartupExecutorPool();
     private static final ThreadPoolExecutor RUNTIME_EXECUTOR = new ThreadPoolExecutor(
             1, StreamsRuntimeLoadPolicy.hardMaximumThreads(), 30L, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(RUNTIME_QUEUE_CAPACITY),
@@ -129,7 +125,7 @@ public final class StreamsPrewarmService {
             List<PlateRef> plates = enumeratePlates(context, centerX, centerZ,
                     config.startupRadiusChunks());
             StreamsSamplerModeController.ensureInitialPlateCacheCapacity(plates.size());
-            ExecutorService executor = startupExecutor(config.startupPlateWorkers());
+            ExecutorService executor = STARTUP_EXECUTOR.get(config.startupPlateWorkers());
             // 第一段：并行探测磁盘缓存。上一局预热完成时每块板都已增量落盘
             // （saves/<world>/streamsreflowing/<dim>/r.<cx>.<cz>.srn），这里把它们读回内存，
             // 既计入 alreadyReady，也不再进入第二段的 build —— 第二次进同一存档就是 0 次构建。
@@ -263,9 +259,8 @@ public final class StreamsPrewarmService {
             if (context == null) return;
             WorldState state = STATES.computeIfAbsent(level, ignored -> new WorldState());
             int scheduled = 0;
-            Set<Object> activeCoverage = new HashSet<>();
-            // 0.1.73：多玩家按「已扫描中心」去重，同一中心只 enumeratePlates 一次，
-            // 避免 N 个玩家 N 次反射 newInstance + 排序（O(玩家×plateCount) → O(去重后中心数×plateCount)）。
+            Set<PlateKey> activeCoverage = new HashSet<>();
+            // 多玩家按「已扫描中心」去重，避免重复枚举并排序板块。
             Map<Long, List<PlateRef>> platesByCenter = new HashMap<>();
             for (ServerPlayer player : level.players()) {
                 int chunkX = player.chunkPosition().x;
@@ -324,15 +319,15 @@ public final class StreamsPrewarmService {
 
     public static void stop(MinecraftServer server) {
         ServerLevel level = server.overworld();
-        if (level == null) return;
-        WorldState state = STATES.remove(level);
+        WorldState state = level == null ? null : STATES.remove(level);
         if (state != null) {
             state.closed = true;
             state.startup.stop();
             state.startupWork.close();
             state.runtimeWork.close();
         }
-        StreamsGpuTerrainSampler.close(level);
+        STARTUP_EXECUTOR.stop();
+        if (level != null) StreamsGpuTerrainSampler.close(level);
     }
 
     /**
@@ -351,9 +346,9 @@ public final class StreamsPrewarmService {
         return SAVING_DEPTH.get() > 0;
     }
 
-    private static int scheduleRuntime(WorldState state, EngineContext context, Object plate) {
+    private static int scheduleRuntime(WorldState state, EngineContext context, PlateKey plate) {
         if (state.closed) return 0;
-        return state.runtimeWork.submit(plate, RUNTIME_EXECUTOR, new RuntimePrewarmQueue.Access<>() {
+        return state.runtimeWork.submit(plate, RUNTIME_EXECUTOR, new RuntimePrewarmQueue.Access<PlateKey>() {
             @Override public boolean permit() {
                 if (!StreamsRuntimeLoadPolicy.awaitPermit(() -> !state.closed)) return false;
                 // 保存避让仍保留，但关闭会话也必须能终止这一层等待。
@@ -363,9 +358,9 @@ public final class StreamsPrewarmService {
                 }
                 return !state.closed && !Thread.currentThread().isInterrupted();
             }
-            @Override public boolean ready(Object key) { return isReady(context, key); }
-            @Override public void build(Object key) { StreamsPrewarmService.build(context, key); }
-            @Override public void retry(Object key, RuntimePrewarmQueue.Reason reason,
+            @Override public boolean ready(PlateKey key) { return isReady(context, key); }
+            @Override public void build(PlateKey key) { StreamsPrewarmService.build(context, key); }
+            @Override public void retry(PlateKey key, RuntimePrewarmQueue.Reason reason,
                                         int attempt, long delayNanos, Throwable failure) {
                 state.playerCenters.clear();
                 LOGGER.warn("【河流运行期预热延后重试】 plate={} reason={} attempt={} delayMs={} failure={}",
@@ -426,7 +421,7 @@ public final class StreamsPrewarmService {
     }
 
     private static List<PlateRef> enumeratePlates(EngineContext context, int centerX, int centerZ,
-                                                   int radiusChunks) throws ReflectiveOperationException {
+                                                   int radiusChunks) {
         double radiusBlocks = radiusChunks * 16.0D;
         double scale = context.plateScale();
         int minPlateX = floor((centerX - radiusBlocks - CHUNK_DEFER_MARGIN_BLOCKS) / scale) - 1;
@@ -446,7 +441,7 @@ public final class StreamsPrewarmService {
         List<PlateRef> plates = new ArrayList<>((int) plateCount);
         for (int plateZ = minPlateZ; plateZ <= maxPlateZ; plateZ++) {
             for (int plateX = minPlateX; plateX <= maxPlateX; plateX++) {
-                Object key = context.access().plateConstructor().newInstance(plateX, plateZ);
+                PlateKey key = new PlateKey(plateX, plateZ);
                 plates.add(new PlateRef(key, plateX, plateZ));
             }
         }
@@ -457,56 +452,39 @@ public final class StreamsPrewarmService {
         return plates;
     }
 
-    private static EngineContext context(ServerLevel level) throws ReflectiveOperationException {
-        Access current = access();
-        if (current == null) return null;
-        Object engine = current.engine().invoke(null, level);
+    private static EngineContext context(ServerLevel level) {
+        RiverEngine engine = StreamsWorldgen.engine(level);
         if (engine == null) return null;
-        Object config = current.config().invoke(engine);
-        double plateScale = ((Number) current.plateScale().invoke(config)).doubleValue();
+        double plateScale = engine.config().plateScale();
         if (!(plateScale > 0.0D)) throw new IllegalStateException("Invalid Streams plate scale " + plateScale);
-        return new EngineContext(current, engine, plateScale);
+        return new EngineContext(engine, plateScale);
     }
 
     /**
      * 运行期扫描用的就绪判定：只看内存缓存。
      *
      * <p>调用点在服务器线程上（tick / scheduleRuntime），这里绝不读盘；磁盘命中留给
-     * 后台 owner 的 {@code networkFor}（它在本线程外 load/build），行为与改动前一致。</p>
+     * 后台 owner 的 {@code networkFor}，行为与改动前一致。</p>
      */
-    private static boolean isReady(EngineContext context, Object plate) {
-        try {
-            return (boolean) context.access().isPlateReady().invoke(context.engine(), plate);
-        } catch (ReflectiveOperationException failure) {
-            throw new CompletionException(failure);
-        }
+    private static boolean isReady(EngineContext context, PlateKey plate) {
+        return context.engine().isPlateReady(plate);
     }
 
     /**
-     * 启动预热第一段专用的缓存状态探针，经反射取 {@code RiverEngine.plateCacheState(PlateKey)}：
+     * 启动预热第一段专用的缓存状态探针，经 {@code RiverEngine.plateCacheState(PlateKey)} 查询：
      * {@code 0} = 缺（要建）、{@code 1} = 内存已就绪、{@code 2} = 本次从磁盘缓存读回。
      *
-     * <p>旧版 {@code RiverEngine} 没有这个方法时退回只看内存的 {@code isPlateReady}
-     * （返回 1/0），行为与改动前一致。</p>
+     * <p>缓存状态值和缺失时的重建处理保持不变。</p>
      */
-    private static int plateState(EngineContext context, Object plate) {
-        try {
-            Access current = context.access();
-            Method probe = current.plateCacheState();
-            if (probe != null) {
-                return ((Number) probe.invoke(context.engine(), plate)).intValue();
-            }
-            return ((boolean) current.isPlateReady().invoke(context.engine(), plate)) ? 1 : 0;
-        } catch (ReflectiveOperationException failure) {
-            throw new CompletionException(failure);
-        }
+    private static int plateState(EngineContext context, PlateKey plate) {
+        return context.engine().plateCacheState(plate);
     }
 
     /**
      * 预热第一段：并行探测每块板的磁盘缓存。
      *
      * <p>命中时 {@code plateCacheState} 会把上一局落盘的产物读回内存，因此这些板既计入
-     * alreadyReady，也不会进入第二段的构建队列。单块探测失败（反射/IO）只当未命中，
+     * alreadyReady，也不会进入第二段的构建队列。单块探测失败只当未命中，
      * 绝不让它打断整轮启动预热。</p>
      */
     private static int[] primePlateStates(EngineContext context, List<PlateRef> plates,
@@ -515,7 +493,7 @@ public final class StreamsPrewarmService {
         List<CompletableFuture<Void>> priming = new ArrayList<>(plates.size());
         for (int index = 0; index < plates.size(); index++) {
             int slot = index;
-            Object key = plates.get(index).key();
+            PlateKey key = plates.get(index).key();
             priming.add(session.submit(executor, () -> {
                 try {
                     states[slot] = plateState(context, key);
@@ -531,66 +509,30 @@ public final class StreamsPrewarmService {
         return states;
     }
 
-    private static void build(EngineContext context, Object plate) {
-        try {
-            context.access().networkFor().invoke(context.engine(), plate);
-        } catch (InvocationTargetException failure) {
-            throw new CompletionException(unwrap(failure));
-        } catch (ReflectiveOperationException failure) {
-            throw new CompletionException(failure);
-        }
+    private static void build(EngineContext context, PlateKey plate) {
+        context.engine().networkFor(plate);
     }
 
-    private static Access access() {
-        if (accessInitialized) return access;
-        synchronized (StreamsPrewarmService.class) {
-            if (accessInitialized) return access;
-            accessInitialized = true;
-            try {
-                Class<?> worldgen = Class.forName("dev.streamsreflowing.worldgen.StreamsWorldgen");
-                Class<?> engineClass = Class.forName("dev.streamsreflowing.core.RiverEngine");
-                Class<?> configClass = Class.forName("dev.streamsreflowing.core.config.StreamsConfig");
-                Class<?> plateClass = Class.forName("dev.streamsreflowing.core.plate.PlateKey");
-                access = new Access(
-                        findEngineMethod(worldgen),
-                        engineClass.getMethod("config"),
-                        configClass.getMethod("plateScale"),
-                        plateClass.getConstructor(int.class, int.class),
-                        engineClass.getMethod("networkFor", plateClass),
-                        engineClass.getMethod("isPlateReady", plateClass),
-                        findPlateCacheState(engineClass, plateClass));
-            } catch (Throwable failure) {
-                access = null;
-                LOGGER.warn("Streams prewarm API initialization failed", failure);
-            }
-            return access;
-        }
-    }
+    /** 停服后关闭旧池，下次世界启动时再创建新池。 */
+    static final class StartupExecutorPool {
+        private ExecutorService executor;
+        private int workers;
 
-    private static Method findEngineMethod(Class<?> worldgen) throws NoSuchMethodException {
-        for (Method method : worldgen.getMethods()) {
-            if (method.getName().equals("engine") && Modifier.isStatic(method.getModifiers())
-                    && method.getParameterCount() == 1) return method;
+        synchronized ExecutorService get(int requestedWorkers) {
+            if (executor != null && !executor.isShutdown() && workers == requestedWorkers) return executor;
+            if (executor != null) executor.shutdown();
+            workers = requestedWorkers;
+            executor = Executors.newFixedThreadPool(requestedWorkers,
+                    new NamedThreadFactory("Streams-Startup-Prewarm-", Thread.NORM_PRIORITY));
+            return executor;
         }
-        throw new NoSuchMethodException("StreamsWorldgen.engine");
-    }
 
-    /** {@code RiverEngine.plateCacheState(PlateKey)} 可选：老版本没有它时返回 null，退回内存探针。 */
-    private static Method findPlateCacheState(Class<?> engineClass, Class<?> plateClass) {
-        try {
-            return engineClass.getMethod("plateCacheState", plateClass);
-        } catch (NoSuchMethodException | RuntimeException absent) {
-            return null;
+        synchronized void stop() {
+            if (executor == null) return;
+            executor.shutdown();
+            executor = null;
+            workers = 0;
         }
-    }
-
-    private static synchronized ExecutorService startupExecutor(int workers) {
-        if (startupExecutor != null && startupExecutorWorkers == workers) return startupExecutor;
-        if (startupExecutor != null) startupExecutor.shutdown();
-        startupExecutorWorkers = workers;
-        startupExecutor = Executors.newFixedThreadPool(workers,
-                new NamedThreadFactory("Streams-Startup-Prewarm-", Thread.NORM_PRIORITY));
-        return startupExecutor;
     }
 
     private static boolean isOverworld(ServerLevel level) {
@@ -630,25 +572,19 @@ public final class StreamsPrewarmService {
 
     private static Throwable unwrap(Throwable failure) {
         Throwable current = failure;
-        while ((current instanceof CompletionException || current instanceof InvocationTargetException)
-                && current.getCause() != null) current = current.getCause();
+        while (current instanceof CompletionException && current.getCause() != null) current = current.getCause();
         return current;
     }
 
-    private record Access(Method engine, Method config, Method plateScale,
-                          Constructor<?> plateConstructor, Method networkFor,
-                          Method isPlateReady, Method plateCacheState) {
+    private record EngineContext(RiverEngine engine, double plateScale) {
     }
 
-    private record EngineContext(Access access, Object engine, double plateScale) {
-    }
-
-    private record PlateRef(Object key, int x, int z) {
+    private record PlateRef(PlateKey key, int x, int z) {
     }
 
     private static final class WorldState {
         private final Map<UUID, Long> playerCenters = new ConcurrentHashMap<>();
-        private final RuntimePrewarmQueue<Object> runtimeWork =
+        private final RuntimePrewarmQueue<PlateKey> runtimeWork =
                 new RuntimePrewarmQueue<>(RUNTIME_QUEUE_CAPACITY, System::nanoTime);
         private final RiverStartupReadiness startup = new RiverStartupReadiness();
         private final RiverStartupSession startupWork = new RiverStartupSession(

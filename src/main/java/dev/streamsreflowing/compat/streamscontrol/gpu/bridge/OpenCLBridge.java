@@ -19,10 +19,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.LockSupport;
 
 /**
  * OpenCL native bridge銆傛ˉ澶栦唬鐮佷笉寰楁寔鏈夋垨鎿嶄綔鍘熺敓 handle銆? */
@@ -33,6 +31,16 @@ public final class OpenCLBridge {
     private static boolean initialized;
 
     private OpenCLBridge() {}
+
+    /** 在共享截止时间内等待一组 OpenCL 事件，并累计设备执行时间。 */
+    public static long awaitAll(Collection<CommandEvent> events) {
+        long deadlineNanos = System.nanoTime() + OpenCLCommandWait.DEFAULT_TIMEOUT_NANOS;
+        long durationNanos = 0L;
+        for (CommandEvent event : events) {
+            durationNanos += event.awaitNanos(deadlineNanos);
+        }
+        return durationNanos;
+    }
 
     public static Session open(OpenRequest request) {
         ensureInitialized();
@@ -470,6 +478,10 @@ public final class OpenCLBridge {
         }
 
         public synchronized long awaitNanos() {
+            return awaitNanos(System.nanoTime() + OpenCLCommandWait.DEFAULT_TIMEOUT_NANOS);
+        }
+
+        private synchronized long awaitNanos(long deadlineNanos) {
             if (durationNanos >= 0L) {
                 return durationNanos;
             }
@@ -477,20 +489,12 @@ public final class OpenCLBridge {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 check(CL10.clFlush(owner.queue), "clFlush");
                 IntBuffer status = stack.mallocInt(1);
-                while (true) {
+                OpenCLCommandWait.awaitUntil(() -> {
                     check(CL10.clGetEventInfo(
                             handle, CL10.CL_EVENT_COMMAND_EXECUTION_STATUS, status, null),
                             "clGetEventInfo(status)");
-                    int current = status.get(0);
-                    if (current == CL10.CL_COMPLETE) break;
-                    if (current < 0) {
-                        throw new IllegalStateException("OpenCL command failed with status " + current);
-                    }
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new CancellationException("OpenCL command wait interrupted");
-                    }
-                    LockSupport.parkNanos(250_000L);
-                }
+                    return status.get(0);
+                }, deadlineNanos);
                 LongBuffer started = stack.mallocLong(1);
                 LongBuffer finished = stack.mallocLong(1);
                 check(CL10.clGetEventProfilingInfo(

@@ -8,10 +8,18 @@
 - [x] **SR-CODE-01 小项**。同仓采样限流改为直接调用 `LowResGrid.setBackgroundThrottle`，移除仅两行且无消费者的 CFR 恢复索引 `src/main/java/summary.txt`，修复设备偏好中文注释乱码及高度配置注释。
 - [x] **离线验证**。湖泊超限反例在修复前失败，两个生命周期入口重复发布断言在修复前失败。JDK 21 执行 `test remapJar planContractJar` 成功，119 项测试全部通过，跳过、失败和错误均为 0。日志 `build/verification-river-offline-20261219.log`。
 
-### 仍可离线处理的河流项
+### 2026-12-20 河流离线任务复核
 
-- [ ] **SR-LIFE-01 执行器收尾**。核对停服时启动线程池的关闭与下次会话重建，保持已运行共享板块任务的释放语义。
-- [ ] **SR-CODE-01 剩余结构整理**。继续拆除 `StreamsPrewarmService.Access` 的同仓反射，核对 GPU 查询超时与失败回退。`NetworkTracer`、`RiverCarverFeature`、`StreamsConfigFabric`、`OpenCLAccurateProgram` 按职责评估拆分，保留同输入行为对照。
+- [x] **SR-LIFE-01 执行器收尾**。停服时先关闭本世界预热会话，再有序关闭启动线程池。运行中的共享板块构建不被中断，旧池排队任务在会话关闭后退出；线程池在下次开局时重建，或配置工作线程数变化时替换。新增离线回归覆盖停服、旧构建释放和新会话复用。
+- [x] **SR-CODE-01 同仓预热访问**。`StreamsPrewarmService` 改为直接访问 `StreamsWorldgen.engine`、`RiverEngine`、`StreamsConfig` 与 `PlateKey`。实际消费者为启动枚举、缓存探测、运行扫描和预热队列。缓存状态仍走 `plateCacheState`，就绪仍只读内存缓存，板块枚举顺序和队列行为不变。
+- [x] **SR-CODE-01 GPU 超时回退**。OpenCL 同一事件组共用 30 秒截止时间；所有相关命令完成后才执行阻塞读取。状态失败、超时或线程中断沿现有异常路径停用 GPU，并将整批采样回退到 CPU。新增无 GPU 依赖的状态轮询测试。超时能结束持续返回 pending 的轮询，不能中断驱动卡在单次 JNI 调用中的情况。
+- [x] **SR-CODE-01 湖泊覆盖索引拆分**。将 `NetworkTracer` 的 64 格湖泊分桶索引提取为 `LakeCoverIndex`，保留候选顺序和 `Lake.covers` 精确过滤。回归覆盖负坐标、桶边界、重叠顺序及与全表扫描的逐点对照。
+- [x] **SR-CODE-01 大文件拆分边界复核**。`RiverCarverFeature`、`StreamsConfigFabric` 与 `OpenCLAccurateProgram` 的主流程共享反编译字段、可变状态或资源生命周期，现有仓内没有对应的完整同输入快照。暂不搬动主流程，避免只按行数拆分改变写入顺序、配置迁移或 GPU 资源释放。
+- [x] **SR-LIFE-01 离线回归与构建**。缓存命中和板块等待顺序已有 `PlateRiverCacheTest`、`RiverEnginePlateRequestTest` 覆盖；JDK 21 强制重跑 `test remapJar planContractJar --rerun-tasks` 通过，32 份 XML 共 126 项，失败、错误、跳过均为 0。日志为 `build/verification-river-lifecycle-gpu-20261220.log`，构件摘要见交接。真实 GPU 故障回退仍待 R7。
+
+### 河流仍需实机验证
+
+- [ ] **R7 整合包验收**。隔离服恢复后核对真实区块的河口连通、跨板块连续性、OpenCL 设备超时后的实际 CPU 回退和生成耗时。
 
 ## 2026-12-19 全仓外审复核与地图优先安排
 

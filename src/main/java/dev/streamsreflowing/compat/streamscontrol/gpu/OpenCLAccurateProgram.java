@@ -684,12 +684,12 @@ final class OpenCLAccurateProgram implements AutoCloseable {
                     heightEvents.add(event);
                 }
 
-                int[] worldSurface = oceanFloorOnly ? null : runtime.readInts(worldSurfaceBuffer, columnWorkItems);
-                int[] oceanFloor = runtime.readInts(oceanFloorBuffer, columnWorkItems);
-                int[] motionBlocking = oceanFloorOnly ? null : runtime.readInts(motionBlockingBuffer, columnWorkItems);
                 long preliminaryKernelNanos = awaitEvents(preliminaryEvents);
                 long aquiferKernelNanos = awaitEvents(aquiferEvents);
                 long heightKernelNanos = awaitEvents(heightEvents);
+                int[] worldSurface = oceanFloorOnly ? null : runtime.readInts(worldSurfaceBuffer, columnWorkItems);
+                int[] oceanFloor = runtime.readInts(oceanFloorBuffer, columnWorkItems);
+                int[] motionBlocking = oceanFloorOnly ? null : runtime.readInts(motionBlockingBuffer, columnWorkItems);
                 if (oceanFloorOnly && !oceanFloorKernelValidated) {
                     validateOceanFloorKernel(
                             runtime, paramsBuffer, chunksBuffer, columnsBuffer,
@@ -755,8 +755,8 @@ final class OpenCLAccurateProgram implements AutoCloseable {
                     parallelHeightWorkItems);
             validationEvents.add(legacyEvent);
 
-            int[] legacyOceanFloor = runtime.readInts(oceanFloorBuffer, columnWorkItems);
             awaitEvents(validationEvents);
+            int[] legacyOceanFloor = runtime.readInts(oceanFloorBuffer, columnWorkItems);
             if (!Arrays.equals(oceanFloorOnly, legacyOceanFloor)) {
                 for (int index = 0; index < columnWorkItems; index++) {
                     if (oceanFloorOnly[index] != legacyOceanFloor[index]) {
@@ -772,11 +772,7 @@ final class OpenCLAccurateProgram implements AutoCloseable {
     }
 
     private static long awaitEvents(List<OpenCLBridge.CommandEvent> events) {
-        long nanos = 0L;
-        for (OpenCLBridge.CommandEvent event : events) {
-            nanos += event.awaitNanos();
-        }
-        return nanos;
+        return OpenCLBridge.awaitAll(events);
     }
 
     private static Aquifer.FluidPicker createFluidPicker(NoiseGeneratorSettings settings) {

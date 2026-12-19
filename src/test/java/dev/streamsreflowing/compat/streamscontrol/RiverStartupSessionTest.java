@@ -94,6 +94,53 @@ class RiverStartupSessionTest {
         } finally { release.countDown(); executor.shutdownNow(); }
     }
 
+    @Test void stoppedStartupPoolIsRecreatedWithoutInterruptingSharedBuild() throws Exception {
+        var pool = new StreamsPrewarmService.StartupExecutorPool();
+        var previousExecutor = pool.get(1);
+        var modeDepth = new AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var ended = new CountDownLatch(1);
+        var interrupted = new AtomicInteger();
+        var session = session(modeDepth);
+        java.util.concurrent.ExecutorService nextExecutor = null;
+        try {
+            session.enter();
+            session.submit(previousExecutor, () -> {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(3, TimeUnit.SECONDS));
+                } catch (InterruptedException failure) {
+                    interrupted.incrementAndGet();
+                    Thread.currentThread().interrupt();
+                } finally {
+                    ended.countDown();
+                }
+            });
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+
+            session.close();
+            pool.stop();
+            assertTrue(previousExecutor.isShutdown());
+            assertEquals(0, modeDepth.get());
+            assertFalse(ended.await(100, TimeUnit.MILLISECONDS));
+
+            nextExecutor = pool.get(1);
+            assertNotSame(previousExecutor, nextExecutor);
+            assertEquals(7, nextExecutor.submit(() -> 7).get(3, TimeUnit.SECONDS));
+
+            release.countDown();
+            assertTrue(ended.await(3, TimeUnit.SECONDS));
+            assertFalse(interrupted.get() > 0);
+            assertTrue(previousExecutor.awaitTermination(3, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            session.close();
+            pool.stop();
+            if (nextExecutor != null) assertTrue(nextExecutor.awaitTermination(3, TimeUnit.SECONDS));
+        }
+    }
+
     @Test void failedWorkAndRepeatedCleanupDoNotPublishCompleteProgress() {
         var depth = new AtomicInteger();
         var session = session(depth); session.enter(); session.progress(3, 0, 1);

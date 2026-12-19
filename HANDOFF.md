@@ -1,10 +1,29 @@
 # 河流开发指南与交接
 
+## 2026-12-20 河流离线实现与回归
+
+`StreamsPrewarmService.Access` 移除了同仓反射，改为直接调用河流引擎、配置、板块键和缓存状态接口。启动缓存状态值、失败回退、内存就绪探测、板块枚举顺序与队列调度保持原有语义。停服时先关闭本世界预热会话，再有序关闭启动线程池；运行中的共享建板不会被中断，旧池引用清除后，下次会话会新建线程池。测试覆盖排队任务取消、运行中共享任务不被打断、旧池关闭和新会话重建。
+
+`NetworkTracer` 的 64 格湖泊覆盖索引已提取为独立 `LakeCoverIndex`，命中顺序和精确覆盖检查保持一致。测试在正负坐标、桶边界、重叠湖泊输入顺序及空索引上，将索引结果逐点对照全表扫描。
+
+OpenCL 事件组使用共享的 30 秒截止时间。事件完成后才执行阻塞读取，避免读取先于状态轮询无限等待。超时、设备错误和中断继续进入现有 GPU 失效处理，再由采样器对整批数据执行 CPU 回退。该期限只能结束重复返回 pending 的轮询，无法打断驱动卡在单次 JNI 调用内部的情况。
+
+按同输入行为对照要求，`RiverCarverFeature`、`StreamsConfigFabric` 与 `OpenCLAccurateProgram` 的高耦合主流程本轮保留。它们包含反编译字段、共享可变状态、配置迁移或 GPU 资源生命周期，当前没有足以证明整条输出不变的夹具。
+
+河流仓使用命令进程内的 JDK 21，执行 `gradlew --offline --max-workers=2 test remapJar planContractJar --rerun-tasks` 成功，10 项任务全部重新执行。32 份 JUnit XML 共 126 项，失败、错误、跳过均为 0。日志为 `build/verification-river-lifecycle-gpu-20261220.log`。GPU 回退调用链已由源码核对，事件等待器已通过纯 Java 测试，真实设备故障与 CPU 整批回退仍待 R7 验证。
+
+| 构件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `build/libs/streamsreflowing-2.12.8-fix19.jar` | 3362010 | `F35E8D897E2AAD288EC59748F88EFF49221E7B774950BAAA7C42C5D33EEF9F4E` |
+| `build/contract/streams-plan-api.jar` | 11953 | `6FC37F13C316EF105912BDD597445C99853B97DAF659462EC5E18DE7C1429FBD` |
+
+客户端 `maxRiverPlanY=1` 保持原值，本轮未部署客户端包，隔离服保持暂停。真实世界的河口连通、跨板块连续性、OpenCL 驱动挂起表现与实际耗时仍待 R7。
+
 ## 2026-12-19 河湖高度与启动发布离线批次
 
 基线 `a4886c8`。复现并修复 `SR-Y-02`，湖泊的施工、近岸查询、区块早筛与地物避让统一应用当前 `maxRiverPlanY`，与冻结预览保持一致。超过上限的湖泊返回空结果，等于上限和负高度保持原有配置语义。湖出口仍用原始湖网计算几何，避免热改上限时重建河网。地物探针缓存原始水位，在读取端按当前上限过滤。
 
-`SR-LIFE-01` 的重复广播已修复，两个生命周期入口只成功发布一次。发布回调失败时仍可重试，禁用预热的显式放行与运行期串行顺序继续保留。`SR-CFG-02` 已核对 15 个历史键及额外的 `generateRivers` 孤儿键并补文档。`SR-CODE-01` 完成限流直接调用、恢复索引残留与中文注释清理，剩余线程池收尾、反射和大文件整理列入任务清单。
+`SR-LIFE-01` 的重复广播已修复，两个生命周期入口只成功发布一次。发布回调失败时仍可重试，禁用预热的显式放行与运行期串行顺序继续保留。`SR-CFG-02` 已核对 15 个历史键及额外的 `generateRivers` 孤儿键并补文档。该批次当时列出的线程池收尾、同仓反射、湖泊索引提取及大文件边界评估已在 2026-12-20 离线批次完成，结果见本交接文档首节和[任务清单](TASKS.md)。
 
 离线验证使用命令进程内的 JDK 21，执行 `gradlew --offline --max-workers=2 test remapJar planContractJar`。119 项测试全部通过，跳过、失败、错误均为 0。修复前的超限湖泊及重复发布断言均已实测失败，日志分别为 `build/verification-lake-height-red.log`、`build/verification-readiness-idempotent-red.log`，最终全量日志为 `build/verification-river-offline-20261219.log`。
 

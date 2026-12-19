@@ -49,6 +49,7 @@ class RiverStartupWiringTest {
         assertTrue(source.contains("if (!retryDue && previous != null"));
         assertTrue(source.contains("state.runtimeWork.submit(plate, RUNTIME_EXECUTOR,"));
         assertTrue(source.contains("state.runtimeWork.close();"));
+        assertTrue(source.contains("STARTUP_EXECUTOR.stop();"));
         assertTrue(source.contains("state.runtimeWork.retainCoverage(activeCoverage);"));
         assertTrue(source.contains("state.playerCenters.clear();"));
     }
