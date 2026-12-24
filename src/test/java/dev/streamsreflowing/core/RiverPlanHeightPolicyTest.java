@@ -171,6 +171,25 @@ class RiverPlanHeightPolicyTest {
         }
     }
 
+    @Test void lowConstructionCeilingKeepsLowLakesPreviewAndLaterRiverHeightChanges() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = engine(List.of(new Lake(0, 3, 1, 0, 0, 1, 1, new long[]{1L})));
+        try {
+            current.set(null, withCeiling(previous, 1));
+            assertEquals(63, engine.config().seaLevel());
+            assertFalse(engine.plan(0, 0).inCorridor(), "高于上限的河道不参与施工");
+            assertEquals(0, engine.lakeAt(0, 0).level(), "低于海平面的有效湖泊仍依赖基础河网");
+            assertEquals(new RiverPreview.Column(true, -3, 0), engine.peekPreview(0, 0).column(0, 0));
+            current.set(null, withCeiling(previous, 100));
+            assertTrue(engine.plan(0, 0).inChannel(), "提高施工上限后仍须能使用原始河网");
+            assertEquals(0, engine.lakeAt(0, 0).level());
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
     private static Field currentConfig() throws Exception {
         Field current = StreamsPrewarmConfig.class.getDeclaredField("current");
         current.setAccessible(true);
