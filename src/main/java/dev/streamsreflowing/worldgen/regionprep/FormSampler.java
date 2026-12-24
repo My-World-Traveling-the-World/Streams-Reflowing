@@ -18,15 +18,7 @@ implements TerrainSampler {
     private final int f;
     private final double g;
     private final int h;
-    // A38: this field used to be a Thread-keyed map standing in for a thread-local. Nothing ever
-    // removed the entries, so every sampler thread that retired parked its Work (FormEval plus a
-    // per-thread shape array) in that map for the life of the JVM. A real ThreadLocal is dropped with
-    // its thread, and its initial value is exactly what the old lookup built.
-    //
-    // Assigned in the constructor, not in a field initializer: a field initializer runs before the
-    // constructor body, so a lambda there cannot read the final fields b/c/d/e (javac: "might not
-    // have been initialized"). The constructor also captures the two values as locals instead of
-    // through `this`, so the lambda holds no reference to the sampler at all.
+    /** 每个工作线程独占求值器和高度数组，线程退出后由 ThreadLocal 生命周期回收。 */
     private final ThreadLocal<Work> i;
     private static final int j = 0;
     private volatile boolean k;
@@ -42,8 +34,7 @@ implements TerrainSampler {
         this.f = Math.max(1, n4);
         this.g = d;
         this.h = n5;
-        // Same expression the old computeIfAbsent lambda built, evaluated once here with constructor
-        // parameters as the captured values: new Work(fieldForm, (n2 - n) / n3 + 1).
+        // 捕获构造参数，避免初始化器通过 this 额外持有整个采样器。
         final FieldForm form = fieldForm;
         final int workSize = (n2 - n) / n3 + 1;
         this.i = ThreadLocal.withInitial(() -> new Work(form, workSize));

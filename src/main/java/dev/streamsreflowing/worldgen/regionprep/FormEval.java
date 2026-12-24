@@ -44,10 +44,16 @@ public final class FormEval {
     private int[] E;
     private int[] F;
     boolean f;
-    /** 求值器由线程独占，只保留最近单元的完整角点，不扩大稀疏查询的计算范围。 */
+    /** 求值器由线程独占，最近单元只保留地表扫描实际需要的连续高层角点。 */
     private CornerKey cachedCorners;
+    private static final int CORNER_LAYER_BATCH = 8;
+    private final int[] cornerXs = new int[4];
+    private final int[] cornerZs = new int[4];
+    /** [lowestCachedCorner, 顶层] 已完整求值，未访问的低层不能直接读取。 */
+    private int lowestCachedCorner;
     private final boolean reusableCorners;
     private long cornerBuilds;
+    private long cornerValueComputations;
 
     private record CornerKey(int cellX, int cellZ, int minY, int maxY,
                              int cellHeight, int cellWidth, boolean pin, boolean floats) {}
@@ -82,6 +88,8 @@ public final class FormEval {
     }
 
     long cornerBuilds() { return cornerBuilds; }
+    /** 实际调用插值子树根的角点数，不等同于整轮耗时或所有噪声节点求值次数。 */
+    long cornerValueComputations() { return cornerValueComputations; }
 
     private int a(FieldForm.Node node, List<FieldForm.Node> list) {
         Integer n = this.k.get(node);
@@ -351,21 +359,32 @@ public final class FormEval {
             this.b();
             try {
                 var key = new CornerKey(n11, n12, n3, n4, n5, n6, this.d, this.f);
-                if (!this.reusableCorners || !key.equals(this.cachedCorners)) {
-                    // 先失效，部分计算抛错后下一次必须重建全部角点。
+                boolean fresh = !key.equals(this.cachedCorners);
+                if (this.reusableCorners && fresh) {
+                    this.lowestCachedCorner = n8 + 1;
+                    this.cachedCorners = key;
+                    this.cornerXs[0] = this.cornerXs[2] = n13;
+                    this.cornerXs[1] = this.cornerXs[3] = n13 + n6;
+                    this.cornerZs[0] = this.cornerZs[1] = n14;
+                    this.cornerZs[2] = this.cornerZs[3] = n14 + n6;
+                } else if (!this.reusableCorners) {
+                    // 外部回调可能有状态，保留原有完整角点的求值顺序。
                     this.cachedCorners = null;
                     int[] nArray = new int[]{n13, n13 + n6, n13, n13 + n6};
                     int[] nArray2 = new int[]{n14, n14, n14 + n6, n14 + n6};
                     this.a(list, this.w, nArray, nArray2, n3, n5, 0, n8);
                     this.cornerBuilds++;
-                    if (this.reusableCorners) this.cachedCorners = key;
                 }
                 this.d();
-                double d6 = this.a(list, this.w, n, n2, n3, n5, n8, d4, d5, d, 0.0);
+                double d6 = this.a(list, this.w, n, n2, n3, n5, n8, d4, d5, d, 0.0,
+                        this.reusableCorners ? key : null);
+                if (this.reusableCorners && fresh) this.cornerBuilds++;
                 this.c();
                 return d6;
             }
             catch (Throwable throwable) {
+                // 部分填充失败后整单元失效，下次不能把旧数组内容当成完成层。
+                this.cachedCorners = null;
                 this.c();
                 throw throwable;
             }
@@ -459,6 +478,7 @@ public final class FormEval {
                 int n7 = (n5 + j) * n2;
                 for (int k = 0; k < n6; ++k) {
                     dArray[k * 4 + i][j] = this.a(nArray3[k], nArray[i], n7, nArray2[i]);
+                    this.cornerValueComputations++;
                 }
             }
         }
@@ -501,10 +521,16 @@ public final class FormEval {
     }
 
     private double a(List<FieldForm.Interp> list, double[][] dArray, int n, int n2, int n3, int n4, int n5, double d, double d2, double d3, double d4) {
+        return this.a(list, dArray, n, n2, n3, n4, n5, d, d2, d3, d4, null);
+    }
+
+    private double a(List<FieldForm.Interp> list, double[][] dArray, int n, int n2, int n3, int n4, int n5,
+            double d, double d2, double d3, double d4, CornerKey lazyCorners) {
         int n6 = Math.floorDiv(n3, n4);
         int n7 = list.size();
         int[] nArray = this.E;
         for (int i = n5 - 1; i >= 0; --i) {
+            if (lazyCorners != null) this.completeCornerLayers(list, lazyCorners, i);
             for (int j = n4 - 1; j >= 0; --j) {
                 int n8;
                 double d5 = (double)j / (double)n4;
@@ -523,6 +549,19 @@ public final class FormEval {
             }
         }
         return n3;
+    }
+
+    /** 从上往下补一批高度层，找到地表后不再计算更低的插值子树。 */
+    private void completeCornerLayers(List<FieldForm.Interp> markers, CornerKey key, int needed) {
+        if (needed >= this.lowestCachedCorner) return;
+        int from = Math.max(0, needed - CORNER_LAYER_BATCH + 1);
+        // 上一高度层已安装插值替换值。计算原始角点前切换代次，嵌套 Interp 才会重算子树。
+        this.b();
+        this.a(markers, this.w, this.cornerXs, this.cornerZs,
+                key.minY(), key.cellHeight(), from, this.lowestCachedCorner - 1);
+        this.lowestCachedCorner = from;
+        // 角点各有独立 XZ，接下来恢复目标列的二维节点缓存。
+        this.d();
     }
 
     private boolean a(int n, byte[] byArray) {

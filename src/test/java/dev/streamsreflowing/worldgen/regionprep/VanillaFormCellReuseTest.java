@@ -16,54 +16,89 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 实际宿主的完整密度树对照，覆盖地表扫描以及相邻列复用的全部插值节点。 */
 class VanillaFormCellReuseTest {
-    @Test void completeHostDensityTreeMatchesFreshEvaluationForEveryColumnAndSemanticMode() {
+    @Test void completeHostDensityTreeMatchesFreshEvaluationForEveryColumnAndSemanticMode() throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
         var registries = VanillaRegistries.createLookup();
         var access = new RegistryAccess.ImmutableRegistryAccess(List.of(
                 copy(registries, Registries.NOISE),
                 copy(registries, Registries.DENSITY_FUNCTION)));
-        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
-                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
-        var noise = settings.noiseSettings();
-        for (long seed : List.of(0L, 20261224L)) {
-            var state = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), seed);
-            // 数据生成器的 Holder 属于虚拟注册表，重绑到测试的真实注册表，保留同一个已播种噪声对象。
-            var density = state.router().finalDensity().mapAll(
-                    new net.minecraft.world.level.levelgen.DensityFunction.Visitor() {
-                        @Override public net.minecraft.world.level.levelgen.DensityFunction apply(
-                                net.minecraft.world.level.levelgen.DensityFunction function) { return function; }
-                        @Override public net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder visitNoise(
-                                net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder holder) {
-                            return new net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder(
-                                    access.registryOrThrow(Registries.NOISE).getHolderOrThrow(holder.noiseData().unwrapKey().orElseThrow()),
-                                    holder.noise());
-                        }
-                    });
-            var form = FieldFormBuilder.build(access, seed, settings.useLegacyRandomSource(),
-                    density, noise.minY(), noise.minY() + noise.height(), noise.getCellHeight());
-            var warm = new FormEval(form);
-            var cold = new FormEval(form);
-            int columns = 0;
-            long coldColumnBuilds = 0;
-            for (boolean pin : List.of(true, false)) for (boolean floats : List.of(false, true)) {
-                warm.d = pin; warm.f = floats;
-                cold.d = pin; cold.f = floats;
-                for (int z = -8; z < 0; z++) for (int x = -8; x < 0; x++) {
-                    // 强制冷评估跨单元，完整角点计算仍由原求值器执行。
-                    height(cold, x + 4096, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth());
-                    long before = cold.cornerBuilds();
-                    assertEquals(height(cold, x, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth()),
-                            height(warm, x, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth()), 0);
-                    coldColumnBuilds += cold.cornerBuilds() - before;
-                    columns++;
+        for (var preset : List.of(NoiseGeneratorSettings.OVERWORLD, NoiseGeneratorSettings.AMPLIFIED)) {
+            var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(preset).value();
+            var noise = settings.noiseSettings();
+            for (long seed : List.of(0L, 20261224L)) {
+                var state = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), seed);
+                // 数据生成器的 Holder 属于虚拟注册表，重绑到测试的真实注册表，保留同一个已播种噪声对象。
+                var density = state.router().finalDensity().mapAll(
+                        new net.minecraft.world.level.levelgen.DensityFunction.Visitor() {
+                            @Override public net.minecraft.world.level.levelgen.DensityFunction apply(
+                                    net.minecraft.world.level.levelgen.DensityFunction function) { return function; }
+                            @Override public net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder visitNoise(
+                                    net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder holder) {
+                                return new net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder(
+                                        access.registryOrThrow(Registries.NOISE).getHolderOrThrow(holder.noiseData().unwrapKey().orElseThrow()),
+                                        holder.noise());
+                            }
+                        });
+                var form = FieldFormBuilder.build(access, seed, settings.useLegacyRandomSource(),
+                        density, noise.minY(), noise.minY() + noise.height(), noise.getCellHeight());
+                var warm = new FormEval(form);
+                var cold = new FormEval(form);
+                var complete = new FormEval(form);
+                var cachedComplete = new FormSparseScanTest.CompleteReference(form);
+                int columns = 0;
+                long coldColumnBuilds = 0;
+                for (boolean pin : List.of(true, false)) for (boolean floats : List.of(false, true)) {
+                    warm.d = pin; warm.f = floats;
+                    cold.d = pin; cold.f = floats;
+                    complete.d = pin; complete.f = floats;
+                    cachedComplete.eval.d = pin; cachedComplete.eval.f = floats;
+                    for (int z = -8; z < 0; z++) for (int x = -8; x < 0; x++) {
+                        // 强制冷评估跨单元，完整角点计算仍由原求值器执行。
+                        height(cold, x + 4096, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth());
+                        long before = cold.cornerBuilds();
+                        double actual = height(warm, x, z, noise.minY(), noise.height(),
+                                noise.getCellHeight(), noise.getCellWidth());
+                        assertEquals(height(cold, x, z, noise.minY(), noise.height(),
+                                noise.getCellHeight(), noise.getCellWidth()), actual, 0);
+                        assertEquals(FormSparseScanTest.completeHeight(complete, x, z, noise.minY(),
+                                noise.minY() + noise.height(), noise.getCellHeight(), noise.getCellWidth(), 0), actual, 0,
+                                "完整主世界密度树与未裁剪的全角点入口逐列一致");
+                        assertEquals(cachedComplete.height(x, z, noise.minY(), noise.minY() + noise.height(),
+                                noise.getCellHeight(), noise.getCellWidth(), 0), actual, 0);
+                        coldColumnBuilds += cold.cornerBuilds() - before;
+                        columns++;
+                    }
                 }
+                assertEquals(512, cold.cornerBuilds());
+                assertEquals(columns, coldColumnBuilds);
+                assertEquals(64, warm.cornerBuilds());
+                assertTrue(warm.cornerValueComputations() < complete.cornerValueComputations());
+                assertTrue(warm.cornerValueComputations() < cachedComplete.eval.cornerValueComputations(),
+                        "本批收益须和已有同单元复用比较，不能把旧复用收益再次算入");
+                System.out.printf("VANILLA_FORM_REUSE seed=%d columns=%d coldColumnCorners=%d warmCorners=%d invalidationProbes=%d%n",
+                        seed, columns, coldColumnBuilds, warm.cornerBuilds(), cold.cornerBuilds() - coldColumnBuilds);
+                System.out.printf("VANILLA_FORM_SCAN preset=%s seed=%d completeCornerValues=%d cachedCompleteCornerValues=%d warmCornerValues=%d%n",
+                        preset.location(), seed, complete.cornerValueComputations(),
+                        cachedComplete.eval.cornerValueComputations(), warm.cornerValueComputations());
+                var sparse = new FormEval(form);
+                var sparseReference = new FormSparseScanTest.CompleteReference(form);
+                for (boolean pin : List.of(true, false)) for (boolean floats : List.of(false, true)) {
+                    sparse.d = sparseReference.eval.d = pin;
+                    sparse.f = sparseReference.eval.f = floats;
+                    for (int column = 0; column < 16; column++) {
+                        int x = column * 137 - 1025;
+                        int z = column * -223 + 2047;
+                        assertEquals(sparseReference.height(x, z, noise.minY(), noise.minY() + noise.height(),
+                                noise.getCellHeight(), noise.getCellWidth(), 0),
+                                height(sparse, x, z, noise.minY(), noise.height(),
+                                        noise.getCellHeight(), noise.getCellWidth()), 0);
+                    }
+                }
+                System.out.printf("VANILLA_FORM_SPARSE preset=%s seed=%d columns=64 cachedCompleteCornerValues=%d lazyCornerValues=%d%n",
+                        preset.location(), seed, sparseReference.eval.cornerValueComputations(),
+                        sparse.cornerValueComputations());
             }
-            assertEquals(512, cold.cornerBuilds());
-            assertEquals(columns, coldColumnBuilds);
-            assertEquals(64, warm.cornerBuilds());
-            System.out.printf("VANILLA_FORM_REUSE seed=%d columns=%d coldColumnCorners=%d warmCorners=%d invalidationProbes=%d%n",
-                    seed, columns, coldColumnBuilds, warm.cornerBuilds(), cold.cornerBuilds() - coldColumnBuilds);
         }
     }
 
