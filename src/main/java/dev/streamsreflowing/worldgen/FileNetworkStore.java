@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class FileNetworkStore
 implements NetworkStore {
     /** 生成行为版号也提供给水文消费者；文件布局版本单独维护。 */
-    public static final long HYDROLOGY_REVISION = 0x42494F4D455F585AL;
+    public static final long HYDROLOGY_REVISION = 0x43414C4942525631L;
     private static final int a = 1397902897;
     /**
      * 文件版本号。数字一变，上一版写出的所有 {@code r.<cx>.<cz>.srn} 都会在文件头校验处被拒收
@@ -268,7 +268,7 @@ implements NetworkStore {
     private static long a(long l, StreamsConfig streamsConfig, long modSetSalt) {
         long l2 = 1469598103934665603L;
         l2 = FileNetworkStore.a(l2, b);
-        // 生成规则变了，已缓存的固定群系采样结果不能复用；二进制格式仍相同。
+        // 有符号高度二分改变了地形估算，旧校准与据此生成的河网都必须重新计算。
         l2 = FileNetworkStore.a(l2, HYDROLOGY_REVISION);
         l2 = FileNetworkStore.a(l2, l);
         l2 = FileNetworkStore.a(l2, modSetSalt);

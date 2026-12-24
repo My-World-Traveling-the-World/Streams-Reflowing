@@ -5,6 +5,7 @@ package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.compose.ColumnPlan;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
 
 public final class ChunkPlanCache {
     private static final int SLOTS = 32;
@@ -21,9 +22,11 @@ public final class ChunkPlanCache {
 
     private static Ring ring() {
         Ring ring = RING.get();
-        if (ring.gen != generation) {
+        int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
+        if (ring.gen != generation || ring.ceiling != ceiling) {
             ring.table.clear();
             ring.gen = generation;
+            ring.ceiling = ceiling;
         }
         return ring;
     }
@@ -35,12 +38,14 @@ public final class ChunkPlanCache {
     }
 
     public static ColumnPlan[] get(RiverEngine riverEngine, int n, int n2) {
+        if (riverEngine != null && !riverEngine.streamsEnabled()) return null;
         Ring ring = ChunkPlanCache.ring();
         long l = ChunkPlanCache.a(n, n2);
         return ring.table.get(riverEngine, l, false);
     }
 
     public static ColumnPlan[] take(RiverEngine riverEngine, int n, int n2) {
+        if (riverEngine != null && !riverEngine.streamsEnabled()) return null;
         Ring ring = ChunkPlanCache.ring();
         long l = ChunkPlanCache.a(n, n2);
         return ring.table.get(riverEngine, l, true);
@@ -61,6 +66,7 @@ public final class ChunkPlanCache {
     private static final class Ring {
         final BoundedPlanTable<ColumnPlan[]> table = new BoundedPlanTable<>(SLOTS, DIAGNOSTICS);
         int gen = -1;
+        int ceiling = Integer.MIN_VALUE;
     }
 }
 

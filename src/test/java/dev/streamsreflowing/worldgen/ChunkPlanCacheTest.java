@@ -8,6 +8,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 保留完整键/身份与取走语义；32项容量不因几何方向而坍缩。 */
 class ChunkPlanCacheTest {
+    @Test void heightChangeInvalidatesCachedPlansWithoutRebuildingTheEngine() throws Exception {
+        var current = dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.class
+                .getDeclaredField("current");
+        current.setAccessible(true);
+        var previous = dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.current();
+        var changed = new dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig(
+                previous.enabled(), previous.runtimeEnabled(), previous.gpuTerrainSampling(),
+                previous.startupRadiusChunks(), previous.runtimeRadiusChunks(), previous.runtimeStrideChunks(),
+                previous.runtimeScanIntervalTicks(), previous.startupSamplerThreads(),
+                previous.runtimeSamplerThreads(), previous.startupPlateWorkers(), previous.maxRiverPlanY() - 1);
+        var plans = new ColumnPlan[] { ColumnPlan.NONE };
+        try {
+            ChunkPlanCache.put(null, 0, 0, plans);
+            assertSame(plans, ChunkPlanCache.get(null, 0, 0));
+            current.set(null, changed);
+            assertNull(ChunkPlanCache.get(null, 0, 0));
+            ChunkPlanCache.put(null, 0, 0, plans);
+            assertSame(plans, ChunkPlanCache.take(null, 0, 0));
+            ChunkPlanCache.put(null, 0, 0, plans);
+            current.set(null, previous);
+            assertNull(ChunkPlanCache.take(null, 0, 0));
+        } finally {
+            current.set(null, previous);
+            ChunkPlanCache.clear();
+        }
+    }
+
     @Test void productionFacadeRetainsThirtyTwoDiagonalChunks() {
         ChunkPlanCache.clear();
         var plans = new ColumnPlan[32][];

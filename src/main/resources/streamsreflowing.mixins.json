@@ -27,8 +27,7 @@
     "StreamsSamplerConcurrencyMixin",
     "StreamsLowResGridGpuMixin",
     "StreamsLowResGridHybridBatchMixin",
-    "StreamsServerLifecycleMixin",
-    "StreamsRiverHeightGateMixin"
+    "StreamsServerLifecycleMixin"
   ],
   "client": [
     "FrameHeartbeatMixin",

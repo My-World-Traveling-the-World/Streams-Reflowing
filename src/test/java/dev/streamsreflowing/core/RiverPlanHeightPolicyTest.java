@@ -1,0 +1,220 @@
+package dev.streamsreflowing.core;
+
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
+import dev.streamsreflowing.core.cache.NetworkStore;
+import dev.streamsreflowing.core.compose.ColumnPlan;
+import dev.streamsreflowing.core.config.StreamsConfig;
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.river.NetworkTracer;
+import dev.streamsreflowing.core.river.Lake;
+import dev.streamsreflowing.core.river.RiverNetwork;
+import dev.streamsreflowing.core.river.RiverSegment;
+import dev.streamsreflowing.worldgen.StreamsWorldgen;
+import java.lang.reflect.Field;
+import java.util.List;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 正式计划、洞穴和结构保护共同使用可施工河道，热改不能永久缓存空计划。 */
+class RiverPlanHeightPolicyTest {
+    @Test void lightweightPlanAndCaveProtectionChooseTheSamePrimaryChannelAsConstruction() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = overlappingEngine();
+        try {
+            current.set(null, withCeiling(previous, 100));
+            ColumnPlan construction = engine.plan(0, 0);
+            assertTrue(construction.inChannel());
+            assertEquals(77, construction.waterSurfaceY());
+            ColumnPlan lightweight = engine.planLean(0, 0);
+            assertAll(
+                    () -> assertTrue(lightweight.inChannel(), "更近的高窄河岸不能遮掉正式施工的低宽河槽"),
+                    () -> assertEquals(construction.waterSurfaceY(), lightweight.waterSurfaceY()),
+                    () -> assertEquals(construction.bedY(), lightweight.bedY()),
+                    () -> assertEquals(construction.width(), lightweight.width()),
+                    () -> assertTrue(engine.inCorridor(0, 0), "洞穴保护必须认同一条实际施工河道"));
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    @Test void featureVetoFindsTheConstructionChannelBehindANearerHighBank() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = overlappingEngine();
+        try {
+            current.set(null, withCeiling(previous, 100));
+            assertTrue(engine.plan(0, 0).inChannel());
+            assertEquals(77, (int) engine.vetoProbeAt(0, 0),
+                    "原始特征快筛也要按主河槽选择，最近河岸不在河槽内不能提前判无水");
+            current.set(null, withCeiling(previous, 1));
+            assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(0, 0));
+            current.set(null, withCeiling(previous, 100));
+            assertEquals(77, (int) engine.vetoProbeAt(0, 0));
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    @Test void lowerRaiseAndRestoreCeilingRefreshesAllQueriesOnTheSameThread() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = engine();
+        try {
+            current.set(null, withCeiling(previous, 1));
+            assertFalse(engine.plan(0, 0).inCorridor());
+            assertFalse(engine.planLean(0, 0).inCorridor());
+            assertNull(engine.altPlan(0, 0));
+            assertFalse(engine.inCorridor(0, 0), "洞穴不应为被高度门过滤的河道让路");
+            assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(0, 0));
+
+            current.set(null, withCeiling(previous, 100));
+            ColumnPlan actual = engine.plan(0, 0);
+            assertTrue(actual.inChannel());
+            assertTrue(engine.planLean(0, 0).inChannel());
+            assertTrue(engine.inCorridor(0, 0));
+            assertEquals(actual.waterSurfaceY(), (int) engine.vetoProbeAt(0, 0));
+            assertNotNull(engine.altPlan(0, 0), "热改后应重新找到另一条河道");
+
+            current.set(null, withCeiling(previous, 1));
+            assertFalse(engine.plan(0, 0).inCorridor());
+            assertFalse(engine.planLean(0, 0).inCorridor());
+            assertNull(engine.altPlan(0, 0));
+            assertFalse(engine.inCorridor(0, 0));
+            assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(0, 0));
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    @Test void exactCeilingAndStreamsSwitchApplyToAlternativeAndPrimaryPlans() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = engine();
+        try {
+            current.set(null, withCeiling(previous, 100));
+            int water = engine.plan(0, 0).waterSurfaceY();
+            current.set(null, withCeiling(previous, water));
+            assertTrue(engine.plan(0, 0).inChannel(), "等于上限仍能施工");
+            engine.setStreamsEnabled(false);
+            assertFalse(engine.plan(0, 0).inCorridor());
+            assertFalse(engine.planLean(0, 0).inCorridor());
+            assertNull(engine.altPlan(0, 0));
+            assertFalse(engine.inCorridor(0, 0));
+            assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(0, 0));
+            engine.setStreamsEnabled(true);
+            assertTrue(engine.plan(0, 0).inChannel());
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    @Test void featureVetoUsesFinalLakeOutletHeightInsteadOfApproximateInset() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        RiverEngine engine = engine(List.of(new Lake(79, 3, 1, -3, 0, 1, 1, new long[]{1L})));
+        try {
+            current.set(null, withCeiling(previous, 100));
+            assertEquals(79, engine.planLean(0, 0).waterSurfaceY());
+            current.set(null, withCeiling(previous, 78));
+            assertFalse(engine.planLean(0, 0).inCorridor());
+            assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(0, 0),
+                    "原始内切水位77不能覆盖实际湖口水位79");
+            current.set(null, withCeiling(previous, 79));
+            assertEquals(79, (int) engine.vetoProbeAt(0, 0));
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    @Test void realStructureFootprintEntryHonorsFilteredAndEnabledRivers() throws Exception {
+        Field current = currentConfig();
+        StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup().asGetterLookup();
+        var state = net.minecraft.world.level.levelgen.RandomState.create(
+                lookup, net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD, 41);
+        Field routesField = StreamsWorldgen.class.getDeclaredField("WORLDGEN_ENGINES");
+        routesField.setAccessible(true);
+        Object routes = routesField.get(null);
+        var attach = routes.getClass().getDeclaredMethod("attach",
+                net.minecraft.world.level.levelgen.RandomState.class, RiverEngine.class);
+        var detach = routes.getClass().getDeclaredMethod("detach",
+                net.minecraft.world.level.levelgen.RandomState.class, RiverEngine.class);
+        attach.setAccessible(true);
+        detach.setAccessible(true);
+        // 同轴的高窄河在最近距离上始终优先，实际低宽河仍覆盖两侧河槽。
+        RiverEngine engine = engine(List.of(), List.of(
+                new RiverSegment(-64, 0, 160, 1, 64, 0, 160, 1),
+                new RiverSegment(-64, 0, 80, 6, 64, 0, 80, 6)));
+        try {
+            attach.invoke(routes, state, engine);
+            var box = new BoundingBox(-3, 65, -3, 3, 90, 3);
+            current.set(null, withCeiling(previous, 1));
+            assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box));
+            current.set(null, withCeiling(previous, 100));
+            assertTrue(StreamsWorldgen.structureFootprintOnStream(state, box));
+            engine.setStreamsEnabled(false);
+            assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box));
+        } finally {
+            detach.invoke(routes, state, engine);
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    private static Field currentConfig() throws Exception {
+        Field current = StreamsPrewarmConfig.class.getDeclaredField("current");
+        current.setAccessible(true);
+        return current;
+    }
+
+    private static StreamsPrewarmConfig withCeiling(StreamsPrewarmConfig value, int ceiling) {
+        return new StreamsPrewarmConfig(value.enabled(), value.runtimeEnabled(), value.gpuTerrainSampling(),
+                value.startupRadiusChunks(), value.runtimeRadiusChunks(), value.runtimeStrideChunks(),
+                value.runtimeScanIntervalTicks(), value.startupSamplerThreads(), value.runtimeSamplerThreads(),
+                value.startupPlateWorkers(), ceiling);
+    }
+
+    private static RiverEngine engine() {
+        return engine(List.of());
+    }
+
+    private static RiverEngine engine(List<Lake> lakes) {
+        return engine(lakes, List.of(
+                new RiverSegment(-64, 0, 80, 3, 64, 0, 80, 3),
+                new RiverSegment(-64, 1, 82, 3, 64, 1, 82, 3)));
+    }
+
+    private static RiverEngine overlappingEngine() {
+        return engine(List.of(), List.of(
+                new RiverSegment(-64, 2, 160, 1, 64, 2, 160, 1),
+                new RiverSegment(-64, 5, 80, 6, 64, 5, 80, 6)));
+    }
+
+    private static RiverEngine engine(List<Lake> lakes, List<RiverSegment> segments) {
+        StreamsConfig config = StreamsConfig.defaults();
+        RiverEngine engine = new RiverEngine(41, config,
+                (x, z) -> fail("冻结河道不应重新计算地形"));
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey key) {
+                return NetworkTracer.assemble(key, segments, lakes, config);
+            }
+            @Override public void save(PlateKey key, RiverNetwork network) {
+                fail("冻结河道不应重新保存");
+            }
+        });
+        for (PlateKey key : engine.platesNear(8, 8, config.gridSpacing() + 64)) {
+            engine.networkFor(key);
+        }
+        return engine;
+    }
+}

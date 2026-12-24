@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -49,7 +50,8 @@ public final class RiverEngine {
     private final RiverPlateNetworks plates;
     private final double m;
     private final double n;
-    private final ThreadLocal<long[]> o = ThreadLocal.withInitial(() -> new long[]{Long.MIN_VALUE, 0L});
+    private final ThreadLocal<Integer> planCeiling =
+            ThreadLocal.withInitial(() -> StreamsPrewarmConfig.current().maxRiverPlanY());
     private final ThreadLocal<double[]> r = ThreadLocal.withInitial(() -> new double[2]);
     private volatile BuildListener t;
     private volatile java.util.function.BooleanSupplier speculativePrefetch = () -> true;
@@ -163,7 +165,12 @@ public final class RiverEngine {
 
     public boolean speculativePrefetchAllowed() { return !isClosed() && speculativePrefetch.getAsBoolean(); }
 
-    public void close() { plates.close(); }
+    public void close() {
+        plates.close();
+        synchronized (this.J) {
+            this.J.notifyAll();
+        }
+    }
 
     public static boolean buildingNetworks() {
         return v.get() > 0 || System.nanoTime() - w < 700000000L;
@@ -327,9 +334,10 @@ public final class RiverEngine {
     }
 
     public void setEstCostVerdict(int n) {
-        this.I = n;
-        if (n == 2) {
-            this.M = true;
+        synchronized (this.J) {
+            this.I = n;
+            this.M = n == 2;
+            this.J.notifyAll();
         }
     }
 
@@ -383,47 +391,56 @@ public final class RiverEngine {
         };
     }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
+    /** 首次校准只有一个拥有者；异常释放认领，后继可重试，关服和中断立即结束等待。 */
     private TerrainSampler d(PlateKey plateKey) {
-        Object object2;
-        double d;
-        double d2;
-        Object object3;
-        int n2;
-        Object object4;
-        boolean bl = this.g.bakedCalibration();
-        if (!bl && !this.g.hasEstimate()) {
+        checkCalibrationOpen();
+        boolean baked = this.g.bakedCalibration();
+        if (!baked && !this.g.hasEstimate()) {
             return this.g;
         }
         if (this.M) {
             return RiverEngine.a(this.g);
         }
-        boolean bl2 = false;
-        if (this.I == 0) {
-            object4 = this.J;
-            synchronized (object4) {
-                if (this.I == 0 && !this.K) {
-                    this.K = true;
-                    bl2 = true;
-                } else {
-                    while (this.I == 0) {
-                        try {
-                            this.J.wait(1000L);
-                        }
-                        catch (InterruptedException interruptedException) {
-                            Thread.currentThread().interrupt();
-                            break;
-                        }
-                    }
+        boolean owner;
+        synchronized (this.J) {
+            while (this.I == 0 && this.K) {
+                checkCalibrationOpen();
+                try {
+                    this.J.wait();
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new CancellationException("河流校准等待已中断");
                 }
             }
-            if (!bl2 && this.M) {
-                return RiverEngine.a(this.g);
+            checkCalibrationOpen();
+            owner = this.I == 0;
+            if (owner) this.K = true;
+        }
+        try {
+            return this.M ? RiverEngine.a(this.g) : calibratePlate(plateKey, baked, owner);
+        } finally {
+            if (owner) {
+                synchronized (this.J) {
+                    this.K = false;
+                    this.J.notifyAll();
+                }
             }
         }
-        object4 = new PlateDomain(this.i, plateKey);
+    }
+
+    private void checkCalibrationOpen() {
+        if (isClosed() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("河流世界已关闭或校准已取消");
+        }
+    }
+
+    private TerrainSampler calibratePlate(PlateKey plateKey, boolean bl, boolean bl2) {
+        Object object2;
+        double d;
+        double d2;
+        Object object3;
+        int n2;
+        Object object4 = new PlateDomain(this.i, plateKey);
         int n3 = Math.max(this.f.gridSpacing(), this.f.terrainSampleSpacing());
         int n4 = 4 * n3;
         while ((long)((((PlateDomain)object4).maxX - ((PlateDomain)object4).minX) / n4 + 1) * (long)((((PlateDomain)object4).maxZ - ((PlateDomain)object4).minZ) / n4 + 1) > 1024L) {
@@ -434,6 +451,7 @@ public final class RiverEngine {
         ArrayList<int[]> arrayList = new ArrayList<int[]>();
         for (int i = n5; i <= ((PlateDomain)object4).maxX; i += n4) {
             for (int j = n6; j <= ((PlateDomain)object4).maxZ; j += n4) {
+                checkCalibrationOpen();
                 if (!((PlateDomain)object4).contains(i, j) || this.g.height(i, j) == -1000.0) continue;
                 arrayList.add(new int[]{i, j});
             }
@@ -447,6 +465,7 @@ public final class RiverEngine {
         AtomicBoolean atomicBoolean = new AtomicBoolean();
         boolean bl3 = bl2;
         LowResGrid.parallelFor(arrayList.size(), n -> {
+            checkCalibrationOpen();
             int[] nArray = (int[])arrayList.get(n);
             long l = System.nanoTime();
             dArray[n] = this.g.groundHeightExact(nArray[0], nArray[1]);
@@ -470,6 +489,7 @@ public final class RiverEngine {
         int n7 = 0;
         int n8 = 0;
         for (n2 = 0; n2 < arrayList.size(); ++n2) {
+            checkCalibrationOpen();
             int[] nArray3 = (int[])arrayList.get(n2);
             d2 = dArray[n2];
             if (d2 == -1000.0) continue;
@@ -495,11 +515,9 @@ public final class RiverEngine {
             IntConsumer intConsumer = this.L;
             Object object7 = this.J;
             synchronized (object7) {
+                checkCalibrationOpen();
                 this.I = n9;
-                this.K = false;
-                if (n9 == 2) {
-                    this.M = true;
-                }
+                this.M = n9 == 2;
                 this.J.notifyAll();
             }
             if (intConsumer != null) {
@@ -624,24 +642,48 @@ public final class RiverEngine {
         this.Y = bl;
     }
 
+    public boolean streamsEnabled() {
+        return this.Y;
+    }
+
+    /** 高度门参与缓存身份，低上限产生的空计划不能在热改后继续命中。 */
+    private void refreshPlanCeiling() {
+        int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
+        if (this.planCeiling.get() == ceiling) return;
+        Arrays.fill(this.O.get(), Long.MIN_VALUE);
+        Arrays.fill(this.Q.get(), Long.MIN_VALUE);
+        Arrays.fill(this.W.get(), Long.MIN_VALUE);
+        Arrays.fill(this.P.get(), null);
+        Arrays.fill(this.R.get(), null);
+        Arrays.fill(this.X.get(), null);
+        this.planCeiling.set(ceiling);
+    }
+
+    private ColumnPlan availablePlan(ColumnPlan plan) {
+        int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
+        return this.Y && plan != null && plan.waterSurfaceY() <= ceiling && plan.bedY() <= ceiling
+                ? plan : ColumnPlan.NONE;
+    }
+
     public ColumnPlan plan(int n, int n2) {
         ColumnPlan columnPlan;
         if (!this.Y) {
             return ColumnPlan.NONE;
         }
+        refreshPlanCeiling();
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.O.get();
         ColumnPlan[] columnPlanArray = this.P.get();
         if (lArray[n3] == l && (columnPlan = columnPlanArray[n3]) != null) {
-            return columnPlan;
+            return availablePlan(columnPlan);
         }
         columnPlan = this.b(n, n2);
         lArray[n3] = l;
         columnPlanArray[n3] = columnPlan;
         this.S.get()[n3] = this.U.get()[0];
         this.T.get()[n3] = this.V.get()[0];
-        return columnPlan;
+        return availablePlan(columnPlan);
     }
 
     public String planDiag(int n, int n2) {
@@ -676,6 +718,10 @@ public final class RiverEngine {
     }
 
     private ColumnPlan a(double d, double d2, RiverSample riverSample, boolean bl) {
+        // 断面修正只可能减小内切量，先用水位下界排除，再做湖口和流向计算。
+        int lowestWater = Math.max(this.f.seaLevel() - 1,
+                (int) Math.floor(riverSample.gradeY()) - insetFor(riverSample.width(), this.f));
+        if (lowestWater > StreamsPrewarmConfig.current().maxRiverPlanY()) return ColumnPlan.NONE;
         double d3;
         double d4 = riverSample.width();
         double d5 = riverSample.distance();
@@ -699,18 +745,22 @@ public final class RiverEngine {
     }
 
     public ColumnPlan altPlan(int n, int n2) {
+        if (!this.Y) return null;
+        refreshPlanCeiling();
         ColumnPlan columnPlan;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.W.get();
         ColumnPlan[] columnPlanArray = this.X.get();
         if (lArray[n3] == l && (columnPlan = columnPlanArray[n3]) != null) {
-            return columnPlan == ColumnPlan.NONE ? null : columnPlan;
+            ColumnPlan available = availablePlan(columnPlan);
+            return available == ColumnPlan.NONE ? null : available;
         }
         columnPlan = this.c(n, n2);
         lArray[n3] = l;
         columnPlanArray[n3] = columnPlan == null ? ColumnPlan.NONE : columnPlan;
-        return columnPlan;
+        ColumnPlan available = availablePlan(columnPlan);
+        return available == ColumnPlan.NONE ? null : available;
     }
 
     private ColumnPlan c(int n, int n2) {
@@ -752,24 +802,26 @@ public final class RiverEngine {
         return RiverWaterGeometry.inset(d,d2,d3,d4,d5,d6,this.f.ditchInset(),this::rawLakeAt);
     }
 
+    /** 轻量计划只省去横向流向修正，主河槽和施工断面与正式计划保持一致。 */
     public ColumnPlan planLean(int n, int n2) {
         ColumnPlan columnPlan;
         if (!this.Y) {
             return ColumnPlan.NONE;
         }
+        refreshPlanCeiling();
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.Q.get();
         ColumnPlan[] columnPlanArray = this.R.get();
         if (lArray[n3] == l && (columnPlan = columnPlanArray[n3]) != null) {
-            return columnPlan;
+            return availablePlan(columnPlan);
         }
         LEAN_CALLS.incrementAndGet();
-        RiverSample riverSample = this.b((double)n + 0.5, (double)n2 + 0.5, this.n);
+        RiverSample riverSample = this.c((double)n + 0.5, (double)n2 + 0.5, this.n);
         ColumnPlan columnPlan2 = riverSample == null ? ColumnPlan.NONE : this.a((double)n + 0.5, (double)n2 + 0.5, riverSample, false);
         lArray[n3] = l;
         columnPlanArray[n3] = columnPlan2;
-        return columnPlan2;
+        return availablePlan(columnPlan2);
     }
 
     private RiverSample b(double d, double d2, double d3) {
@@ -898,20 +950,7 @@ public final class RiverEngine {
     }
 
     public boolean inCorridor(int n, int n2) {
-        long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-        long[] lArray = this.o.get();
-        if (lArray[0] == l) {
-            return lArray[1] != 0L;
-        }
-        boolean bl = false;
-        RiverSample riverSample = this.b((double)n + 0.5, (double)n2 + 0.5, this.n);
-        if (riverSample != null) {
-            double d = Math.max(5.0, riverSample.width() * this.f.bankWidth());
-            bl = riverSample.distance() <= riverSample.width() + d;
-        }
-        lArray[0] = l;
-        lArray[1] = bl ? 1L : 0L;
-        return bl;
+        return this.planLean(n, n2).inCorridor();
     }
 
     public boolean corridorNearChunk(int n, int n2, int n3) {
@@ -941,7 +980,7 @@ public final class RiverEngine {
         long[] lArray = this.ab.get();
         long[] lArray2 = this.ac.get();
         if (lArray[n3] == l) {
-            return limitVetoProbe(lArray2[n3]);
+            return limitVetoProbe(lArray2[n3], n, n2);
         }
         long l2 = (long)(n >> 4) << 32 ^ (long)(n2 >> 4) & 0xFFFFFFFFL;
         long[] lArray3 = this.ad.get();
@@ -951,7 +990,7 @@ public final class RiverEngine {
             lArray3[0] = l2;
         }
         int n4 = Integer.MIN_VALUE;
-        if (lArray3[1] != 0L && (riverSample = this.b((double)n + 0.5, (double)n2 + 0.5, this.n)) != null && riverSample.distance() <= riverSample.width()) {
+        if (lArray3[1] != 0L && (riverSample = this.c((double)n + 0.5, (double)n2 + 0.5, this.n)) != null && riverSample.distance() <= riverSample.width()) {
             n4 = Math.max(this.f.seaLevel() - 1, (int)Math.floor(riverSample.gradeY()) - RiverEngine.insetFor(riverSample.width(), this.f));
         }
         Lake lake = lArray3[2] != 0L ? rawLakeAt(n, n2) : null;
@@ -959,16 +998,21 @@ public final class RiverEngine {
         long l3 = (long)n5 << 32 | (long)n4 & 0xFFFFFFFFL;
         lArray[n3] = l;
         lArray2[n3] = l3;
-        return limitVetoProbe(l3);
+        return limitVetoProbe(l3, n, n2);
     }
 
-    /** 缓存原始水位，在每次读取时按当前上限过滤，热改后无需重算河网。 */
-    private static long limitVetoProbe(long probe) {
+    /** 原始水位用于快筛，实际河口断面和开关在查询时复核，热改无需重算河网。 */
+    private long limitVetoProbe(long probe, int x, int z) {
         int maxPlanY = StreamsPrewarmConfig.current().maxRiverPlanY();
         int lakeY = (int) (probe >> 32);
         int riverY = (int) probe;
         if (lakeY > maxPlanY) lakeY = Integer.MIN_VALUE;
-        if (riverY > maxPlanY) riverY = Integer.MIN_VALUE;
+        if (!this.Y || riverY > maxPlanY) {
+            riverY = Integer.MIN_VALUE;
+        } else if (riverY != Integer.MIN_VALUE) {
+            ColumnPlan actual = this.planLean(x, z);
+            riverY = actual.inChannel() ? actual.waterSurfaceY() : Integer.MIN_VALUE;
+        }
         return (long) lakeY << 32 | (long) riverY & 0xFFFFFFFFL;
     }
 

@@ -43,7 +43,7 @@ import net.minecraft.world.level.storage.LevelResource;
 
 /** 地形估算、校准文件与误差诊断放在一起；世界注册只取该次确定的采样器。 */
 final class StreamTerrainCalibration {
-    static final String CALIBRATION_FILENAME = "fastcal-v10.txt";
+    static final String CALIBRATION_FILENAME = "fastcal-v11.txt";
     private static final boolean q;
     private static final Class<?> x;
     private static final Method y;
@@ -137,7 +137,8 @@ final class StreamTerrainCalibration {
             }
         }
         while (n8 - n7 > 1) {
-            n6 = n7 + n8 >>> 1;
+            // 世界坐标允许为负，先对非负区间宽度取半，避免无符号右移越出世界。
+            n6 = n7 + (n8 - n7) / 2;
             mutableCtx.y = n6;
             if (densityFunction.compute(mutableCtx) > 0.390625) {
                 n7 = n6;

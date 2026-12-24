@@ -513,7 +513,8 @@ public final class StreamsWorldgen {
                     int n12 = Math.min(i, n2);
                     for (int j = n; j <= n11 + 3; j += 4) {
                         int n13 = Math.min(j, n11);
-                        if (!riverEngine.inCorridor(n12, n13) || boundingBox.maxY() < riverEngine.plan(n12, n13).waterSurfaceY() - 6) continue;
+                        var plan = riverEngine.planLean(n12, n13);
+                        if (!plan.inCorridor() || boundingBox.maxY() < plan.waterSurfaceY() - 6) continue;
                         return true;
                     }
                 }
