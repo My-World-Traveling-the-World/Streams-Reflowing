@@ -52,6 +52,7 @@ public final class RiverEngine {
     private final ThreadLocal<long[]> o = ThreadLocal.withInitial(() -> new long[]{Long.MIN_VALUE, 0L});
     private final ThreadLocal<double[]> r = ThreadLocal.withInitial(() -> new double[2]);
     private volatile BuildListener t;
+    private volatile java.util.function.BooleanSupplier speculativePrefetch = () -> true;
     private static final AtomicInteger v = new AtomicInteger();
     private static volatile long w = System.nanoTime() - 60000000000L;
     private static final int x = 4;
@@ -154,6 +155,13 @@ public final class RiverEngine {
     public RiverNetwork baseFor(PlateKey key) { return plates.baseFor(key); }
 
     public boolean isClosed() { return plates.isClosed(); }
+
+    /** 世界层提供推测性工作的许可；真实区块请求与正式预热仍直接认领共享板块。 */
+    public void setSpeculativePrefetchPermit(java.util.function.BooleanSupplier permit) {
+        speculativePrefetch = java.util.Objects.requireNonNull(permit);
+    }
+
+    public boolean speculativePrefetchAllowed() { return !isClosed() && speculativePrefetch.getAsBoolean(); }
 
     public void close() { plates.close(); }
 

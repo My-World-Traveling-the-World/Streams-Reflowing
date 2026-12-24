@@ -14,6 +14,24 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RiverEnginePlateRequestTest {
+    @Test void deferringSpeculativeWorkCannotBlockActualPlateDemand() {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("磁盘已有河网，不应采样地形"));
+        var key = engine.plateAt(200, -900);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), config);
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey found) { return network; }
+            @Override public void save(PlateKey found, RiverNetwork value) { fail("不应重新保存"); }
+        });
+        engine.setSpeculativePrefetchPermit(() -> false);
+        assertFalse(engine.speculativePrefetchAllowed());
+        assertSame(network, engine.networkFor(key));
+        var requested = engine.whenPlatesReady(new dev.streamsreflowing.core.plate.PlateKey[]{key}, Runnable::run);
+        requested.join();
+        assertTrue(engine.isPlateCached(key));
+        engine.close();
+        assertFalse(engine.speculativePrefetchAllowed());
+    }
     @Test void asyncDemandUsesSameDiskNetworkAndRetriesAnInFlightLoad() {
         var config = StreamsConfig.defaults();
         var engine = new RiverEngine(41, config, (x, z) -> fail("命中落盘河网后不该再采高"));

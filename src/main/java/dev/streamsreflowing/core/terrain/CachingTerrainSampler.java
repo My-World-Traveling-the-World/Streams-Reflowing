@@ -1,205 +1,150 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package dev.streamsreflowing.core.terrain;
 
 import dev.streamsreflowing.core.ColumnKey;
-import dev.streamsreflowing.core.terrain.TerrainSampler;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
 
-public final class CachingTerrainSampler
-implements TerrainSampler {
-    private final TerrainSampler a;
-    private final int b;
-    private final double c;
-    private final ConcurrentHashMap<Long, Double> d = new ConcurrentHashMap();
-    private final ConcurrentLinkedQueue<Long> e = new ConcurrentLinkedQueue();
-    private final ConcurrentHashMap<Long, Double> f = new ConcurrentHashMap();
-    private final ConcurrentLinkedQueue<Long> g = new ConcurrentLinkedQueue();
-    // A10: pure diagnostics - read only by hits()/misses()/hitPercent(). Every sampling call bumps one
-    // of these, so 14 sampler threads were doing RMW on one shared cacheline (two adjacent fields).
-    // LongAdder is striped instead, and hitPercent() keeps reading the same two totals.
-    private final LongAdder h = new LongAdder();
-    private final LongAdder i = new LongAdder();
-    private final ConcurrentHashMap<Long, Double> j = new ConcurrentHashMap();
-    private final ConcurrentLinkedQueue<Long> k = new ConcurrentLinkedQueue();
-    private final ConcurrentHashMap<Long, Double> l = new ConcurrentHashMap();
-    private final ConcurrentLinkedQueue<Long> m = new ConcurrentLinkedQueue();
+/** 按查询语义分别缓存列高；同一列的并发缺样由一个调用者计算，其余调用者共享结果。 */
+public final class CachingTerrainSampler implements TerrainSampler {
+    private final TerrainSampler delegate;
+    private final ColumnCache heights;
+    private final ColumnCache surfaces;
+    private final ColumnCache grounds;
+    private final ColumnCache exactGrounds;
+    private final LongAdder hits = new LongAdder();
+    private final LongAdder misses = new LongAdder();
+    private final LongAdder computations = new LongAdder();
+    private final LongAdder sharedWaits = new LongAdder();
+    private final LongAdder computeNanos = new LongAdder();
+    private final LongAdder waitNanos = new LongAdder();
 
-    private static long a(int n, int n2) {
-        return ColumnKey.of(n, n2);
+    public CachingTerrainSampler(TerrainSampler delegate, int capacity) {
+        this(delegate, capacity, Double.NaN);
     }
 
-    public CachingTerrainSampler(TerrainSampler terrainSampler, int n) {
-        this(terrainSampler, n, Double.NaN);
+    public CachingTerrainSampler(TerrainSampler delegate, int capacity, double uncachedHeight) {
+        this.delegate = Objects.requireNonNull(delegate);
+        heights = new ColumnCache(capacity, uncachedHeight, delegate::height);
+        // 地表查询沿用原有契约，允许缓存其他查询不保留的海洋哨兵。
+        surfaces = new ColumnCache(capacity, Double.NaN, delegate::surfaceHeight);
+        grounds = new ColumnCache(capacity, uncachedHeight, delegate::groundHeight);
+        exactGrounds = new ColumnCache(capacity, uncachedHeight, delegate::groundHeightExact);
     }
 
-    public CachingTerrainSampler(TerrainSampler terrainSampler, int n, double d) {
-        this.a = terrainSampler;
-        this.b = n;
-        this.c = d;
-    }
+    @Override public double height(int x, int z) { return heights.get(x, z); }
+    @Override public double surfaceHeight(int x, int z) { return surfaces.get(x, z); }
+    @Override public double groundHeight(int x, int z) { return grounds.get(x, z); }
+    @Override public double groundHeightExact(int x, int z) { return exactGrounds.get(x, z); }
+    @Override public int waterBiomeClass(int x, int z) { return delegate.waterBiomeClass(x, z); }
+    @Override public int waterBiomeClassAt(int x, int y, int z) { return delegate.waterBiomeClassAt(x, y, z); }
+    @Override public double riverSurface(int x, int z) { return delegate.riverSurface(x, z); }
+    @Override public boolean outletBiomeOk(int x, int y, int z) { return delegate.outletBiomeOk(x, y, z); }
+    @Override public boolean hasEstimate() { return delegate.hasEstimate(); }
+    @Override public boolean useHybridGridFill() { return delegate.useHybridGridFill(); }
+    @Override public double estimate(int x, int z) { return delegate.estimate(x, z); }
+    @Override public boolean openAt(int x, int y, int z) { return delegate.openAt(x, y, z); }
+    @Override public boolean bakedCalibration() { return delegate.bakedCalibration(); }
 
-    @Override
-    public int waterBiomeClass(int n, int n2) {
-        return this.a.waterBiomeClass(n, n2);
-    }
-
-    @Override
-    public int waterBiomeClassAt(int n, int n2, int n3) {
-        return this.a.waterBiomeClassAt(n, n2, n3);
-    }
-
-    @Override
-    public double riverSurface(int n, int n2) {
-        return this.a.riverSurface(n, n2);
-    }
-
-    @Override
-    public boolean outletBiomeOk(int n, int n2, int n3) {
-        return this.a.outletBiomeOk(n, n2, n3);
-    }
-
-    @Override
-    public double height(int n, int n2) {
-        Long l;
-        long l2 = CachingTerrainSampler.a(n, n2);
-        Double d = this.d.get(l2);
-        if (d != null) {
-            this.h.increment();
-            return d;
-        }
-        double d2 = this.a.height(n, n2);
-        if (d2 == this.c) {
-            return d2;
-        }
-        Double d3 = this.d.putIfAbsent(l2, d2);
-        if (d3 != null) {
-            this.h.increment();
-            return d3;
-        }
-        this.i.increment();
-        this.e.offer(l2);
-        while (this.d.size() > this.b && (l = this.e.poll()) != null) {
-            this.d.remove(l);
-        }
-        return d2;
-    }
-
-    @Override
-    public double surfaceHeight(int n, int n2) {
-        Long l;
-        long l2 = CachingTerrainSampler.a(n, n2);
-        Double d = this.f.get(l2);
-        if (d != null) {
-            this.h.increment();
-            return d;
-        }
-        double d2 = this.a.surfaceHeight(n, n2);
-        Double d3 = this.f.putIfAbsent(l2, d2);
-        if (d3 != null) {
-            this.h.increment();
-            return d3;
-        }
-        this.i.increment();
-        this.g.offer(l2);
-        while (this.f.size() > this.b && (l = this.g.poll()) != null) {
-            this.f.remove(l);
-        }
-        return d2;
-    }
-
-    @Override
-    public double groundHeight(int n, int n2) {
-        Long l;
-        long l2 = CachingTerrainSampler.a(n, n2);
-        Double d = this.j.get(l2);
-        if (d != null) {
-            this.h.increment();
-            return d;
-        }
-        double d2 = this.a.groundHeight(n, n2);
-        if (d2 == this.c) {
-            return d2;
-        }
-        Double d3 = this.j.putIfAbsent(l2, d2);
-        if (d3 != null) {
-            this.h.increment();
-            return d3;
-        }
-        this.i.increment();
-        this.k.offer(l2);
-        while (this.j.size() > this.b && (l = this.k.poll()) != null) {
-            this.j.remove(l);
-        }
-        return d2;
-    }
-
-    @Override
-    public boolean hasEstimate() {
-        return this.a.hasEstimate();
-    }
-
-    @Override
-    public boolean useHybridGridFill() {
-        return this.a.useHybridGridFill();
-    }
-
-    @Override
-    public double estimate(int n, int n2) {
-        return this.a.estimate(n, n2);
-    }
-
-    @Override
-    public boolean openAt(int n, int n2, int n3) {
-        return this.a.openAt(n, n2, n3);
-    }
-
-    @Override
-    public double groundHeightExact(int n, int n2) {
-        Long l;
-        long l2 = CachingTerrainSampler.a(n, n2);
-        Double d = this.l.get(l2);
-        if (d != null) {
-            this.h.increment();
-            return d;
-        }
-        double d2 = this.a.groundHeightExact(n, n2);
-        if (d2 == this.c) {
-            return d2;
-        }
-        Double d3 = this.l.putIfAbsent(l2, d2);
-        if (d3 != null) {
-            this.h.increment();
-            return d3;
-        }
-        this.i.increment();
-        this.m.offer(l2);
-        while (this.l.size() > this.b && (l = this.m.poll()) != null) {
-            this.l.remove(l);
-        }
-        return d2;
-    }
-
-    @Override
-    public boolean bakedCalibration() {
-        return this.a.bakedCalibration();
-    }
-
-    public long hits() {
-        return this.h.sum();
-    }
-
-    public long misses() {
-        return this.i.sum();
-    }
+    /** 命中已完成缓存的次数，不包含等待中的请求或已实际执行的计算。 */
+    public long hits() { return hits.sum(); }
+    public long misses() { return misses.sum(); }
 
     public int hitPercent() {
-        long l = this.h.sum();
-        long l2 = l + this.i.sum();
-        return l2 > 0L ? (int)(l * 100L / l2) : 0;
+        long cached = hits();
+        long total = cached + misses();
+        return total > 0L ? (int) (cached * 100L / total) : 0;
+    }
+
+    /** 四张表只汇总诊断，各自的值和在途认领始终独立。 */
+    public Stats stats() {
+        return new Stats(hits(), misses(), computations.sum(), sharedWaits.sum(),
+                computeNanos.sum(), waitNanos.sum());
+    }
+
+    public record Stats(long cacheHits, long cacheMisses, long computations, long sharedWaits,
+                        long computeNanos, long waitNanos) { }
+
+    @FunctionalInterface
+    private interface ColumnQuery {
+        double sample(int x, int z);
+    }
+
+    /** 容量只限制已完成结果；在途条目在成功、哨兵返回或异常后均移除。 */
+    private final class ColumnCache {
+        private final int capacity;
+        private final double uncachedHeight;
+        private final ColumnQuery query;
+        private final ConcurrentHashMap<Long, Double> values = new ConcurrentHashMap<>();
+        private final ConcurrentLinkedQueue<Long> insertionOrder = new ConcurrentLinkedQueue<>();
+        private final ConcurrentHashMap<Long, CompletableFuture<Double>> pending = new ConcurrentHashMap<>();
+
+        private ColumnCache(int capacity, double uncachedHeight, ColumnQuery query) {
+            this.capacity = Math.max(0, capacity);
+            this.uncachedHeight = uncachedHeight;
+            this.query = query;
+        }
+
+        double get(int x, int z) {
+            long key = ColumnKey.of(x, z);
+            Double cached = values.get(key);
+            if (cached != null) {
+                hits.increment();
+                return cached;
+            }
+            var result = new CompletableFuture<Double>();
+            var existing = pending.putIfAbsent(key, result);
+            if (existing != null) return await(existing);
+            try {
+                // 首次查表与认领之间，上一位计算者可能已完成并撤下在途条目。
+                cached = values.get(key);
+                if (cached != null) {
+                    hits.increment();
+                    result.complete(cached);
+                    return cached;
+                }
+                long started = System.nanoTime();
+                computations.increment();
+                double sampled;
+                try {
+                    sampled = query.sample(x, z);
+                } finally {
+                    computeNanos.add(System.nanoTime() - started);
+                }
+                if (sampled != uncachedHeight) {
+                    values.put(key, sampled);
+                    misses.increment();
+                    insertionOrder.offer(key);
+                    Long oldest;
+                    while (values.size() > capacity && (oldest = insertionOrder.poll()) != null) {
+                        values.remove(oldest);
+                    }
+                }
+                result.complete(sampled);
+                return sampled;
+            } catch (RuntimeException | Error failure) {
+                result.completeExceptionally(failure);
+                throw failure;
+            } finally {
+                pending.remove(key, result);
+            }
+        }
+
+        private double await(CompletableFuture<Double> result) {
+            sharedWaits.increment();
+            long started = System.nanoTime();
+            try {
+                return result.join();
+            } catch (CompletionException failure) {
+                if (failure.getCause() instanceof RuntimeException cause) throw cause;
+                if (failure.getCause() instanceof Error cause) throw cause;
+                throw failure;
+            } finally {
+                waitNanos.add(System.nanoTime() - started);
+            }
+        }
     }
 }
-

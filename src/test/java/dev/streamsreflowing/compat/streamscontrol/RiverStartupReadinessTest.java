@@ -12,6 +12,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 测河流自己的发布出口；发布回调作为端口，不用道路 Fake 替代河流状态。 */
 class RiverStartupReadinessTest {
+    @Test void onlyTheSameWorldCompletedOrDisabledSessionPermitsSpeculativePrefetch() {
+        var first = new RiverStartupReadiness();
+        var other = new RiverStartupReadiness();
+        assertFalse(first.allowsSpeculativePrefetch());
+        first.begin();
+        other.begin();
+        var work = new CompletableFuture<Void>();
+        first.completeWhen(work);
+        assertFalse(first.allowsSpeculativePrefetch());
+        work.complete(null);
+        assertTrue(first.allowsSpeculativePrefetch());
+        assertFalse(other.allowsSpeculativePrefetch(), "另一世界仍在预热，不能借用本世界的就绪");
+        first.stop();
+        assertFalse(first.allowsSpeculativePrefetch());
+        other.disabled();
+        assertTrue(other.allowsSpeculativePrefetch());
+        var failed = started();
+        failed.failed();
+        assertFalse(failed.allowsSpeculativePrefetch());
+    }
     @Test void nonblockingSnapshotPreservesFailureAndSession() {
         var gate = new RiverStartupReadiness();
         long session = gate.snapshot().session();

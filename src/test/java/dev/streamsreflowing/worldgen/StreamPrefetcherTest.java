@@ -1,0 +1,70 @@
+package dev.streamsreflowing.worldgen;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.cache.NetworkStore;
+import dev.streamsreflowing.core.config.StreamsConfig;
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.river.NetworkTracer;
+import dev.streamsreflowing.core.river.RiverNetwork;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+/** 水流网格的实际需求不受推测预取许可限制，被动扫描则不能抢先建板。 */
+class StreamPrefetcherTest {
+    @Test void requestedFlowGridLoadsMissingPlateWhenSpeculativePrefetchIsDenied() throws Exception {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("应从磁盘恢复河网"));
+        var key = engine.plateAt(200, -900);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), config);
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        var loads = new AtomicInteger();
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey requested) {
+                assertEquals(key, requested);
+                loads.incrementAndGet();
+                entered.complete(null);
+                release.join();
+                return network;
+            }
+            @Override public void save(PlateKey requested, RiverNetwork value) {
+                fail("磁盘命中不应重新保存");
+            }
+        });
+        engine.setSpeculativePrefetchPermit(() -> false);
+        try {
+            var keys = new PlateKey[]{key};
+            assertFalse(StreamPrefetcher.gridPlatesReady(engine, keys, true));
+            entered.get(5, TimeUnit.SECONDS);
+            assertFalse(engine.speculativePrefetchAllowed());
+            var repeated = StreamPrefetcher.requestPlates(engine, keys);
+            assertFalse(repeated.isDone());
+            release.complete(null);
+            repeated.get(5, TimeUnit.SECONDS);
+            assertTrue(StreamPrefetcher.gridPlatesReady(engine, keys, true));
+            assertEquals(1, loads.get(), "重试必须共享同一实际建板任务");
+        } finally {
+            release.complete(null);
+            engine.close();
+        }
+    }
+
+    @Test void passiveFlowGridScanDoesNotBuildMissingPlate() {
+        var engine = new RiverEngine(41, StreamsConfig.defaults(),
+                (x, z) -> fail("被动扫描不能采样"));
+        engine.setSpeculativePrefetchPermit(() -> false);
+        try {
+            var keys = new PlateKey[]{engine.plateAt(200, -900)};
+            assertFalse(StreamPrefetcher.gridPlatesReady(engine, keys, false));
+            assertEquals(0, engine.cachedPlateCount());
+            assertTrue(StreamPrefetcher.gridPlatesReady(engine, new PlateKey[0], false));
+        } finally {
+            engine.close();
+        }
+    }
+}

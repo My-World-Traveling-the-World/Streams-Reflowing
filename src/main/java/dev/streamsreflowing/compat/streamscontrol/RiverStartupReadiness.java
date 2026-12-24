@@ -58,6 +58,13 @@ final class RiverStartupReadiness {
         return new RiverPlanApi.Startup(session, phase, phase == RiverPlanApi.Phase.FAILED ? failureReason : "");
     }
 
+    /** 正式启动建板完成前，原点及玩家附近的推测性预取均不抢占构建所有权。 */
+    synchronized boolean allowsSpeculativePrefetch() {
+        if (!started || stopped || !completion.isDone()) return false;
+        Outcome outcome = completion.getNow(Outcome.NOT_STARTED);
+        return outcome == Outcome.COMPLETE || outcome == Outcome.DISABLED;
+    }
+
     Outcome await() {
         synchronized (this) {
             if (stopped) return Outcome.STOPPED;

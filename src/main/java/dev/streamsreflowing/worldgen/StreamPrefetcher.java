@@ -469,21 +469,12 @@ public final class StreamPrefetcher {
 
     private static boolean a(RiverEngine riverEngine, RiverFlowField.BiomeClass biomeClass, RiverFlowField.OrientationField orientationField, boolean bl, int n, int n2, boolean bl2) {
         int n3;
-        boolean bl3 = true;
         int n4 = (n << 4) + 8;
         int n5 = (n2 << 4) + 8;
         PlateKey[] plateKeyArray = riverEngine.platesNear(n4, n5, 25.0);
         int n6 = plateKeyArray.length;
-        for (n3 = 0; n3 < n6; ++n3) {
-            PlateKey plateKey = plateKeyArray[n3];
-            if (riverEngine.isPlateCached(plateKey)) continue;
-            if (!bl2) {
-                return false;
-            }
-            FlowTrace.plateRequests.incrementAndGet();
-            StreamPrefetcher.a(riverEngine, plateKey, 0);
-            bl3 = false;
-        }
+        boolean bl3 = gridPlatesReady(riverEngine, plateKeyArray, bl2);
+        if (!bl3 && !bl2) return false;
         if (bl) {
             for (int i = -1; i <= 1; i += 2) {
                 for (n6 = -1; n6 <= 1; n6 += 2) {
@@ -500,6 +491,19 @@ public final class StreamPrefetcher {
             }
         }
         return bl3;
+    }
+
+    /** 已请求的水流网格可认领缺板；附近网格的被动扫描只检查缓存。 */
+    static boolean gridPlatesReady(RiverEngine engine, PlateKey[] plates, boolean demand) {
+        boolean ready = true;
+        for (PlateKey plate : plates) {
+            if (engine.isPlateCached(plate)) continue;
+            if (!demand) return false;
+            FlowTrace.plateRequests.incrementAndGet();
+            ready = false;
+        }
+        if (!ready) requestPlates(engine, plates);
+        return ready;
     }
 
     public static String plateDiag(RiverEngine riverEngine, PlateKey plateKey) {
@@ -520,7 +524,7 @@ public final class StreamPrefetcher {
     }
 
     private static void a(RiverEngine engine, PlateKey key, int priority) {
-        if (L || engine.isClosed() || engine.isPlateCached(key)) return;
+        if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
         long packed = (long)key.cx() << 32 ^ (long)key.cz() & 0xFFFFFFFFL;
         if (!q.add(packed)) return;
         b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
@@ -530,6 +534,10 @@ public final class StreamPrefetcher {
     static CompletableFuture<Void> requestPlates(RiverEngine engine, PlateKey[] keys) {
         // 急件的去重和重试由板块缓存持有，不能被低优先级预取的队列标记挡住。
         return engine.whenPlatesReady(keys, StreamPrefetcher::enqueueDemand);
+    }
+
+    private static boolean prefetchAllowed(RiverEngine engine) {
+        return !engine.isClosed() && (!PREWARM_PREFETCH_ALLOWED || engine.speculativePrefetchAllowed());
     }
 
     private static void enqueueDemand(Runnable build) {
@@ -567,11 +575,11 @@ public final class StreamPrefetcher {
         boolean requeued = false;
         try {
             // 启动期低优先级预取不能抢占正式预热采样。
-            if (L || engine.isClosed() || (PREWARM_PREFETCH_ALLOWED && StreamsStartupProgress.isActive())) return;
+            if (L || !prefetchAllowed(engine)) return;
             long deadline = System.nanoTime() + 60_000_000_000L;
             while (LowResGrid.urgentWaiterCount() > 0 && RiverEngine.activeBuildCount() >= 4
                     && System.nanoTime() < deadline) {
-                if (L || engine.isClosed() || engine.isPlateCached(key)) return;
+                if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
                 if (urgentQueued()) {
                     b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
                             () -> prefetchPlate(engine, key, packed, priority)));
@@ -580,7 +588,7 @@ public final class StreamPrefetcher {
                 }
                 Thread.sleep(250L);
             }
-            engine.networkFor(key);
+            if (!L && prefetchAllowed(engine)) engine.networkFor(key);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (CancellationException cancelled) {
@@ -630,6 +638,8 @@ public final class StreamPrefetcher {
             if (serverLevel == null || !Services.PLATFORM.generateRivers() || !serverLevel.dimension().equals(Level.OVERWORLD)) {
                 return;
             }
+            if (PREWARM_PREFETCH_ALLOWED
+                    && !dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService.speculativePrefetchAllowed(serverLevel)) return;
             RiverEngine riverEngine = StreamsWorldgen.engine(serverLevel);
             int n3 = (int)Math.max(256.0, riverEngine.config().plateScale());
             int n4 = Math.min(n3, Math.max(160, serverLevel.getServer().getPlayerList().getViewDistance() * 16));
@@ -655,6 +665,10 @@ public final class StreamPrefetcher {
     }
 
     public static void warmWorldOrigin(RiverEngine riverEngine) {
+        if (!prefetchAllowed(riverEngine)) {
+            Constants.LOG.info("[SR-PREFETCH-OWNER] 原点预取交由正式启动会话建板 action=defer kind=origin");
+            return;
+        }
         LowResGrid.setFocusPoints(new int[]{0, 0});
         PlateKey plateKey = riverEngine.plateAt(0, 0);
         StreamPrefetcher.a(riverEngine, plateKey);
@@ -672,7 +686,7 @@ public final class StreamPrefetcher {
     }
 
     private static void a(RiverEngine riverEngine, PlateKey plateKey) {
-        if (L || riverEngine.isClosed() || riverEngine.isPlateCached(plateKey)) {
+        if (L || !prefetchAllowed(riverEngine) || riverEngine.isPlateCached(plateKey)) {
             return;
         }
         long l = (long)plateKey.cx() << 32 ^ (long)plateKey.cz() & 0xFFFFFFFFL;
@@ -681,7 +695,7 @@ public final class StreamPrefetcher {
         }
         d.execute(new PrioritizedTask(-1, e.getAndIncrement(), () -> {
             try {
-                if (!riverEngine.isClosed()) riverEngine.networkFor(plateKey);
+                if (!L && prefetchAllowed(riverEngine)) riverEngine.networkFor(plateKey);
             } catch (CancellationException cancelled) {
                 if (!riverEngine.isClosed()) Constants.LOG.warn("[SR-URGENT] 河流板块 {} 紧急预取取消", plateKey, cancelled);
             } catch (Throwable failure) {

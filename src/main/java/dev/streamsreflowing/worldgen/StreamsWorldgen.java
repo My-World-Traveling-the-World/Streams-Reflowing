@@ -390,6 +390,8 @@ public final class StreamsWorldgen {
             WetnessSampler wetnessSampler = (n, n2, n3) -> Services.PLATFORM.biomeWetness(biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(n2), QuartPos.fromBlock(n3), sampler));
             int n9 = Services.PLATFORM.gridSpacing();
             RiverEngine riverEngine2 = new RiverEngine(l, StreamsConfig.defaults(n9, Services.PLATFORM.widthScale(), Services.PLATFORM.plateScale(), Services.PLATFORM.terrainSampleSpacing(), Services.PLATFORM.valleySnapRadius()).withMinRiverAccumulation(6.0).withWetnessMultiplier(Services.PLATFORM.wetnessMultiplier()).withWetnessDryFloor(Services.PLATFORM.wetnessDryFloor()).withLakeArea(Services.PLATFORM.generateLakes() ? Services.PLATFORM.lakeMinArea() : Double.MAX_VALUE, Services.PLATFORM.lakeMaxArea()).withMinSeaChainNodes(Services.PLATFORM.minStreamLength() / n9).withOutletBiomes(Services.PLATFORM.outletBiomes()).withConnect(Services.PLATFORM.connectNearbyWater(), Services.PLATFORM.connectRadius()).withSinkRooted(Services.PLATFORM.sinkRooted()).withGrowDensity(Services.PLATFORM.growDensity()).withConfineToBanks(Services.PLATFORM.confineToBanks()).withContainmentBerm(Services.PLATFORM.containmentBerm()).withAppearance(Services.PLATFORM.meanderStrength(), Services.PLATFORM.baseWidth(), Services.PLATFORM.maxWidth(), Services.PLATFORM.streamDepth()).withBankNoise(Services.PLATFORM.bankNoise()), cachingTerrainSampler, wetnessSampler);
+            riverEngine2.setSpeculativePrefetchPermit(
+                    () -> dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService.speculativePrefetchAllowed(serverLevel));
             if (System.getProperty("streamsreflowing.benchcalls") != null) {
                 var classifier = RiverFlowFields.classifierFor(serverLevel);
                 var estimator = fastCal.estimator();
@@ -402,7 +404,15 @@ public final class StreamsWorldgen {
             riverEngine2.setBuildListener((plateKey, n2, n3, d, n4) -> {
                 int n10 = n2 + n3;
                 int n11 = n10 > 0 ? n3 * 100 / n10 : 0;
-                Constants.LOG.debug("Built river region {} @ gridSpacing {}: {} samples ({} real, {} ocean-skipped = {}%), {} segments, {} ms, sample-cache {}% hits", plateKey, n9, n10, n2, n3, n11, n4, String.format("%.1f", d), cachingTerrainSampler.hitPercent());
+                var cacheStats = cachingTerrainSampler.stats();
+                Constants.LOG.info("[SR-SAMPLE-CACHE] 板块构建后采样缓存 scope=engine_cumulative plate={} actualComputations={} sharedRequests={} cacheHits={} cacheMisses={} computeMs={} waitMs={} builderThread={}",
+                        plateKey, cacheStats.computations(), cacheStats.sharedWaits(), cacheStats.cacheHits(),
+                        cacheStats.cacheMisses(), cacheStats.computeNanos() / 1_000_000L,
+                        cacheStats.waitNanos() / 1_000_000L, Thread.currentThread().getName());
+                Constants.LOG.debug("Built river region {} @ gridSpacing {}: {} samples ({} real, {} ocean-skipped = {}%), {} segments, {} ms, sample-cache {}% hits, actualComputations={} sharedWaits={} computeMs={} waitMs={} builderThread={}",
+                        plateKey, n9, n10, n2, n3, n11, n4, String.format("%.1f", d), cachingTerrainSampler.hitPercent(),
+                        cacheStats.computations(), cacheStats.sharedWaits(), cacheStats.computeNanos() / 1_000_000L,
+                        cacheStats.waitNanos() / 1_000_000L, Thread.currentThread().getName());
             });
             try {
                 String string2 = serverLevel.dimension().location().toString().replace(':', '_').replace('/', '_');

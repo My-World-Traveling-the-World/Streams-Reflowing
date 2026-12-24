@@ -207,6 +207,12 @@ public final class StreamsPrewarmService {
                 : state.startup.snapshot();
     }
 
+    /** 只读当前世界的生命周期，不以可能属于其他世界的进度卡片充当预取许可。 */
+    public static boolean speculativePrefetchAllowed(ServerLevel level) {
+        var state = STATES.get(level);
+        return state != null && state.startup.allowsSpeculativePrefetch();
+    }
+
     public static int completedRadiusBlocks(ServerLevel level) {
         var state = STATES.get(level);
         return state != null && state.startup.snapshot().phase() == dev.streamsreflowing.api.RiverPlanApi.Phase.COMPLETE
