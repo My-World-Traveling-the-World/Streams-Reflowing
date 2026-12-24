@@ -12,6 +12,7 @@ final class RiverStartupSession {
     private final Runnable releaseMode;
     private final Set<CompletableFuture<Void>> tasks = new HashSet<>();
     private boolean entered;
+    private boolean initialized;
     private boolean closed;
     private boolean finished;
     private int completed;
@@ -21,9 +22,17 @@ final class RiverStartupSession {
         this.releaseMode = releaseMode;
     }
 
+    synchronized void initialize() {
+        if (closed || finished) throw new IllegalStateException("河流预热会话已经结束");
+        if (initialized) return;
+        initialized = true;
+        StreamsStartupProgress.initialize(this);
+    }
+
     synchronized void enter() {
         if (closed || finished) throw new IllegalStateException("河流预热会话已经结束");
         if (entered) return;
+        initialize();
         acquireMode.run();
         entered = true;
     }
@@ -64,8 +73,13 @@ final class RiverStartupSession {
             // 已在执行的引擎构建可被别处共享；仅阻止尚未开始的任务，不打断共享构建。
             synchronized (this) {
                 if (closed || finished) return;
+                StreamsStartupProgress.workerStarted(this);
             }
-            body.run();
+            try {
+                body.run();
+            } finally {
+                StreamsStartupProgress.workerFinished(this);
+            }
         }, executor);
         tasks.add(future);
         future.whenComplete((ignored, failure) -> {

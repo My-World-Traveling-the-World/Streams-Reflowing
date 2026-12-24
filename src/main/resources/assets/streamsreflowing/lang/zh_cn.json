@@ -45,12 +45,17 @@
   "plaincraft.streams.max_river_plan_y.tooltip": "水面或河床高于这个 Y 的河流会被判为「不存在」——世界生成与道路规划都看不到它。默认 140；设成 0 等于让所有河流都消失。",
   "plaincraft.streams.loading_progress.title": "准备河流网络",
   "plaincraft.streams.loading_progress.summary": "河流网络预热：%s / %s 板块（%s%%）",
-  "plaincraft.streams.loading_progress.detail": "已缓存：%s | 构建线程：%s | 耗时：%s 秒",
+  "plaincraft.streams.loading_progress.detail": "已缓存：%s | 活跃板块任务：%s / 上限 %s",
   "plaincraft.streams.loading_progress.expand": "▸ 详情",
   "plaincraft.streams.loading_progress.collapse": "▾ 收起",
   "plaincraft.streams.loading_progress.eta": "已用 %s · 预计剩余 %s",
   "plaincraft.streams.loading_progress.eta_unknown": "已用 %s · 预计剩余 --",
   "plaincraft.streams.loading_progress.elapsed_only": "已用 %s",
   "plaincraft.streams.loading_progress.cache_check": "检查河流缓存：%s/%s 板块",
-  "plaincraft.streams.loading_progress.failed": "河流预热失败（失败板块：%s），请查看日志"
+  "plaincraft.streams.loading_progress.failed": "河流预热失败（失败板块：%s），请查看日志",
+  "plaincraft.streams.loading_progress.initializing": "正在初始化河流引擎，板块总量待确定",
+  "plaincraft.streams.loading_progress.failed_phase": "河流%s失败（失败板块：%s），请查看日志",
+  "plaincraft.streams.loading_progress.phase.initializing": "引擎初始化",
+  "plaincraft.streams.loading_progress.phase.cache_check": "缓存检查",
+  "plaincraft.streams.loading_progress.phase.building": "板块构建"
 }

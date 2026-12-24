@@ -30,6 +30,47 @@ class StartupProgressUiTest {
         assertFalse(StreamsStartupProgress.snapshot().active());
     }
 
+    @Test void engineInitializationFailureIsVisibleBeforeAnyPlateExistsAndStopsTheClock() throws Exception {
+        var session = session();
+        assertTrue(StreamsStartupProgress.isVisible());
+        assertEquals(StreamsStartupProgress.Stage.INITIALIZING, StreamsStartupProgress.snapshot().stage());
+        session.failAndClose();
+        var failed = StreamsStartupProgress.snapshot();
+        assertTrue(StreamsStartupProgress.isVisible());
+        assertEquals(0, failed.totalPlates());
+        assertEquals(0, failed.percent());
+        assertEquals(StreamsStartupProgress.Stage.INITIALIZING, failed.failureStage());
+        Thread.sleep(10);
+        assertEquals(failed.elapsedMillis(), StreamsStartupProgress.snapshot().elapsedMillis());
+        session.close();
+        assertFalse(StreamsStartupProgress.isVisible());
+    }
+
+    @Test void failingToAcquireTheSamplerPoolStillOwnsItsFailureCard() {
+        var session = new RiverStartupSession(() -> { throw new IllegalStateException("采样池初始化失败"); }, () -> fail());
+        assertThrows(IllegalStateException.class, session::enter);
+        session.failAndClose();
+        assertTrue(StreamsStartupProgress.isVisible());
+        assertEquals(StreamsStartupProgress.Stage.FAILED, StreamsStartupProgress.snapshot().stage());
+        assertEquals(StreamsStartupProgress.Stage.INITIALIZING, StreamsStartupProgress.snapshot().failureStage());
+    }
+
+    @Test void cacheFailurePreservesItsPercentageAndWorkersCountOnlyExecutingTasks() {
+        var session = session();
+        session.beginCache(10, 3);
+        session.cacheChecked();
+        int percent = StreamsStartupProgress.snapshot().percent();
+        var queue = new ArrayDeque<Runnable>();
+        var future = session.submit(queue::add, () -> assertEquals(1, StreamsStartupProgress.snapshot().activeWorkers()));
+        assertEquals(0, StreamsStartupProgress.snapshot().activeWorkers());
+        queue.remove().run();
+        future.join();
+        assertEquals(0, StreamsStartupProgress.snapshot().activeWorkers());
+        session.failAndClose();
+        assertEquals(percent, StreamsStartupProgress.snapshot().percent());
+        assertEquals(StreamsStartupProgress.Stage.CACHE_CHECK, StreamsStartupProgress.snapshot().failureStage());
+    }
+
     @Test void failedBuildIsNeverCountedAsSuccessfulAndFailureStaysVisible() {
         var s = session(); s.beginCache(3, 1); s.cacheChecked(); s.cacheChecked(); s.cacheChecked();
         s.progress(3, 1, 1);

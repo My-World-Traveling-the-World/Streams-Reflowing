@@ -1,5 +1,15 @@
 # 河流开发指南与交接
 
+## 2026-12-24 初始化失败与进度显示交付
+
+本批基于 `69ed0a2f` 完成 SR-UI-01。启动入口在读取配置、获取引擎或采样器比较前登记会话和计时，初始化失败可以保留所属阶段的卡片。LevelLoadingScreen、GenericMessageScreen 和 ProgressScreen 均接入绘制，板块总量未知时显示初始化，不再直接隐藏。
+
+失败保留缓存检查或构建工序的原比例，成功和失败均冻结经过时间，失败动画使用相同停止时刻。活跃任务按实际执行开始/结束计数，工作线程上限单独显示。旧会话迟到任务不能修改新世界的显示，停服仍清理所属卡片。
+
+JDK 21 全量 `test remapJar planContractJar` 通过，32 份 JUnit XML 共 `129/129` 项，失败、错误及跳过均为 `0`，日志为 `build/verification-startup-ui-final-20261224.log`。新增回归覆盖引擎初始化前失败、获取启动模式失败、缓存失败比例、排队与执行任务计数和终态计时冻结。构件摘要和三仓状态见[交付记录](../roadweaver-next/docs/maintenance/2026-12-24-three-mod-startup-delivery.md)。
+
+SR-LIFE-02、SR-PERF-01～04 和 W49 河流静态绘制部分仍待实施，早期加载界面实际衔接及完整耗时待 R7。隔离服保持暂停，河流 → 长城全部落盘和保护发布 → 道路严格串行，玩家 `maxRiverPlanY=1` 和 GPU 配置沿用当前值。
+
 ## 2026-12-24 外审交叉核验
 
 已完整阅读三模组外审，并核对缓存、FormSampler、启动会话、原点预取和线程池反射实现。重跑 Java 探针确认同列重复算、三表独立缓存、早期失败吞卡和终态计时问题。当前任务为 SR-PERF-01～04、SR-UI-01 和新增 SR-LIFE-02，SR-PERF-04 合并实施，详见[交叉复核与完整清单](../roadweaver-next/docs/maintenance/2026-12-24-three-mod-audit-crosscheck.md)。

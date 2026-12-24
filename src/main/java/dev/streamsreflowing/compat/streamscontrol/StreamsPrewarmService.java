@@ -109,9 +109,11 @@ public final class StreamsPrewarmService {
         WorldState state = STATES.computeIfAbsent(level, ignored -> new WorldState());
         if (!state.startup.begin()) return;
         try {
+            state.startupWork.initialize();
             StreamsPrewarmConfig config = StreamsPrewarmConfig.reload();
             if (!config.enabled() || config.startupRadiusChunks() <= 0) {
                 state.startup.disabled();
+                state.startupWork.close();
                 return;
             }
             // 对外只交付本轮真实请求的半径，不能把加载后修改的 UI 数值冒充已预热范围。

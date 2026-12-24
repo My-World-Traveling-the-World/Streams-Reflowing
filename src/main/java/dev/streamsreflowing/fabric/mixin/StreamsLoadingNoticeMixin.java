@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class StreamsLoadingNoticeMixin {
     @Inject(method = "currentText", at = @At("HEAD"), cancellable = true, require = 0)
     private static void plaincraft$hideEstimatedProgress(CallbackInfoReturnable<String> cir) {
-        if (StreamsStartupProgress.isActive()) {
+        if (StreamsStartupProgress.isVisible()) {
             cir.setReturnValue(null);
         }
     }

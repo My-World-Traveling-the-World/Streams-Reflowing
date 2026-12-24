@@ -9,21 +9,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
-/**
- * Draws the river startup prewarm as a collapsible card on the level loading screen.
- *
- * <h2>Shape</h2>
- * The same frame as the wall and road cards: a theme dot and title, a river line-art band whose
- * water lights left-to-right with the overall fraction, a single-stage stepper, a live status
- * line and an ETA line. The river prewarm has one stage, so the stepper holds a single node and
- * the detail area shows the cached/build-worker/elapsed breakdown.
- *
- * <h2>Why there is no collapse</h2>
- * Matching the other two cards keeps the three startup stages reading as one family. All three
- * draw their details unconditionally: the card only exists while the world is being created,
- * when the player has nothing else to look at, and a toggle would hide the numbers that say the
- * run is alive behind one click.
- */
+/** 加载卡片持续展示初始化、缓存检查和构建进度，失败后保留阶段、完成量与停止时刻。 */
 public final class StreamsLoadingProgressRenderer {
     private static final int PADDING = 10;
     private static final int LINE = 12;
@@ -60,8 +46,7 @@ public final class StreamsLoadingProgressRenderer {
     public static void render(GuiGraphics graphics) {
         if (!StreamsConfigFabric.loadingNotice()) return;
         StreamsStartupProgress.Snapshot snapshot = StreamsStartupProgress.snapshot();
-        if ((!snapshot.active() && snapshot.stage() != StreamsStartupProgress.Stage.FAILED)
-                || snapshot.totalPlates() <= 0) return;
+        if (!snapshot.active() && snapshot.stage() != StreamsStartupProgress.Stage.FAILED) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null) return;
         Font font = minecraft.font;
@@ -105,9 +90,12 @@ public final class StreamsLoadingProgressRenderer {
 
         y += LINE + 4;
         Component status = switch (snapshot.stage()) {
+            case INITIALIZING -> Component.translatable("plaincraft.streams.loading_progress.initializing");
             case CACHE_CHECK -> Component.translatable("plaincraft.streams.loading_progress.cache_check",
                     snapshot.checkedPlates(), snapshot.totalPlates());
-            case FAILED -> Component.translatable("plaincraft.streams.loading_progress.failed", snapshot.failedPlates());
+            case FAILED -> Component.translatable("plaincraft.streams.loading_progress.failed_phase",
+                    Component.translatable("plaincraft.streams.loading_progress.phase."
+                            + snapshot.failureStage().name().toLowerCase(Locale.ROOT)), snapshot.failedPlates());
             default -> Component.translatable("plaincraft.streams.loading_progress.summary",
                     snapshot.completedPlates(), snapshot.totalPlates(), snapshot.percent());
         };
@@ -117,9 +105,8 @@ public final class StreamsLoadingProgressRenderer {
         drawFitted(graphics, font, etaLine(snapshot), x, y, innerWidth, TEXT_MUTED);
 
         y += LINE + 4;
-        String elapsedSeconds = String.format(Locale.ROOT, "%.1f", snapshot.elapsedMillis() / 1000.0D);
         Component detail = Component.translatable("plaincraft.streams.loading_progress.detail",
-                snapshot.alreadyReadyPlates(), snapshot.buildWorkers(), elapsedSeconds);
+                snapshot.alreadyReadyPlates(), snapshot.activeWorkers(), snapshot.buildWorkers());
         drawFitted(graphics, font, detail, x, y, innerWidth, TEXT_MUTED);
         graphics.pose().popPose();
     }
@@ -138,14 +125,15 @@ public final class StreamsLoadingProgressRenderer {
         drawBanks(graphics, x, y, width, height, 0, width, false);
         drawBanks(graphics, x, y, width, height, 0, litWidth, true);
         // Water weeds under the lit water, then the river itself.
-        drawWeeds(graphics, x, y, width, height, 0, litWidth);
+        long clock = snapshot.elapsedMillis();
+        drawWeeds(graphics, x, y, width, height, 0, litWidth, clock);
         // Dim river in full, then the lit prefix in bright water with a deeper body.
-        drawRiver(graphics, x, y, width, height, 0, width, THEME_DIM, false, false);
-        drawRiver(graphics, x, y, width, height, 0, litWidth, WATER_LIT, true, true);
+        drawRiver(graphics, x, y, width, height, 0, width, THEME_DIM, false, false, clock);
+        drawRiver(graphics, x, y, width, height, 0, litWidth, WATER_LIT, true, true, clock);
         // Ripples, fish and a water bird ride the lit water only.
-        drawRipples(graphics, x, y, width, height, 0, litWidth);
-        drawFish(graphics, x, y, width, height, 0, litWidth);
-        drawBird(graphics, x, y, width, height, litWidth);
+        drawRipples(graphics, x, y, width, height, 0, litWidth, clock);
+        drawFish(graphics, x, y, width, height, 0, litWidth, clock);
+        drawBird(graphics, x, y, width, height, litWidth, clock);
     }
 
     /**
@@ -154,9 +142,9 @@ public final class StreamsLoadingProgressRenderer {
      * the wall-clock so the lit water appears to flow.
      */
     private static void drawRiver(GuiGraphics graphics, int x, int y, int width, int height,
-                                  int from, int to, int color, boolean animate, boolean depth) {
+                                  int from, int to, int color, boolean animate, boolean depth, long clock) {
         if (to <= from) return;
-        long phase = animate ? (System.currentTimeMillis() / 160L) : 0L;
+        long phase = animate ? clock / 160L : 0L;
         int deep = depth ? WATER_DEEP : color;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
             int centre = y + height / 2 + riverBend(i, width);
@@ -206,9 +194,9 @@ public final class StreamsLoadingProgressRenderer {
 
     /** Water weeds swaying under the lit water, drawn before the water so they show through. */
     private static void drawWeeds(GuiGraphics graphics, int x, int y, int width, int height,
-                                  int from, int to) {
+                                  int from, int to, long clock) {
         if (to <= from) return;
-        long phase = System.currentTimeMillis() / 400L;
+        long phase = clock / 400L;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
             if ((i % 15) == 5) {
                 int centre = y + height / 2 + riverBend(i, width);
@@ -222,9 +210,9 @@ public final class StreamsLoadingProgressRenderer {
 
     /** Expanding ripple rings on the lit water, drifting downstream with the phase. */
     private static void drawRipples(GuiGraphics graphics, int x, int y, int width, int height,
-                                    int from, int to) {
+                                    int from, int to, long clock) {
         if (to <= from) return;
-        long phase = System.currentTimeMillis() / 240L;
+        long phase = clock / 240L;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
             // A ripple centre every so often; the ring grows and fades with the phase.
             if (((i + (int) (phase % 9L)) % 27) == 0) {
@@ -239,9 +227,9 @@ public final class StreamsLoadingProgressRenderer {
 
     /** Small fish gliding along the lit water, their tail flick alternating with the phase. */
     private static void drawFish(GuiGraphics graphics, int x, int y, int width, int height,
-                                 int from, int to) {
+                                 int from, int to, long clock) {
         if (to <= from) return;
-        long phase = System.currentTimeMillis() / 320L;
+        long phase = clock / 320L;
         // A couple of fish at fixed offsets along the river, drifting slowly downstream.
         for (int base = 20; base < Math.min(width, to); base += 60) {
             int i = base + (int) (phase % 12L);
@@ -256,9 +244,9 @@ public final class StreamsLoadingProgressRenderer {
 
     /** A water bird flying across the band above the river, wings flapping with the phase. */
     private static void drawBird(GuiGraphics graphics, int x, int y, int width, int height,
-                                 int litWidth) {
+                                 int litWidth, long clock) {
         if (litWidth <= 0) return;
-        long phase = System.currentTimeMillis() / 500L;
+        long phase = clock / 500L;
         // The bird glides slowly across the whole band, above the water.
         int i = (int) ((phase * 2L) % Math.max(1, width));
         int by = y + 10 + (int) (4 * Math.sin(phase % 6L));
@@ -291,10 +279,12 @@ public final class StreamsLoadingProgressRenderer {
         int litX = x + Math.round(width * snapshot.percent() / 100.0F);
         graphics.fill(x, lineY, Math.min(x + width, litX), lineY + 1, THEME);
         int cx = x + width / 2;
-        if (snapshot.percent() >= 100) {
+        if (snapshot.stage() == StreamsStartupProgress.Stage.FAILED) {
+            drawRing(graphics, cx, lineY, 4, 0xFFF18B8B);
+        } else if (snapshot.percent() >= 100) {
             drawCheck(graphics, cx, lineY, STEP_DONE);
         } else {
-            drawPulse(graphics, cx, lineY, THEME);
+            drawPulse(graphics, cx, lineY, THEME, snapshot.elapsedMillis());
         }
     }
 
@@ -314,8 +304,8 @@ public final class StreamsLoadingProgressRenderer {
         graphics.fill(cx, cy + 1, cx + 2, cy - 1, 0xFF0E2A14);
     }
 
-    private static void drawPulse(GuiGraphics graphics, int cx, int cy, int color) {
-        long t = System.currentTimeMillis() / 240L;
+    private static void drawPulse(GuiGraphics graphics, int cx, int cy, int color, long clock) {
+        long t = clock / 240L;
         int ring = (t % 2L) == 0L ? color : WATER_SPARK;
         drawRing(graphics, cx, cy, 4, ring);
         drawDot(graphics, cx, cy, 2, color);

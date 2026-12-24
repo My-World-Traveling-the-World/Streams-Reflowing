@@ -116,12 +116,17 @@
   "plaincraft.streams.max_river_plan_y.tooltip": "A river whose water surface or bed sits above this Y is reported as absent - worldgen and RoadWeaver both stop seeing it. Default 140; 0 makes every river disappear.",
   "plaincraft.streams.loading_progress.title": "Preparing river networks",
   "plaincraft.streams.loading_progress.summary": "River network prewarm: %s / %s plates (%s%%)",
-  "plaincraft.streams.loading_progress.detail": "Cached: %s | Build workers: %s | Elapsed: %ss",
+  "plaincraft.streams.loading_progress.detail": "Cached: %s | Active plate tasks: %s / limit %s",
   "plaincraft.streams.loading_progress.expand": "▸ Details",
   "plaincraft.streams.loading_progress.collapse": "▾ Collapse",
   "plaincraft.streams.loading_progress.eta": "Elapsed %s · remaining ~%s",
   "plaincraft.streams.loading_progress.eta_unknown": "Elapsed %s · remaining --",
   "plaincraft.streams.loading_progress.elapsed_only": "Elapsed %s",
   "plaincraft.streams.loading_progress.cache_check": "Checking river cache: %s/%s plates",
-  "plaincraft.streams.loading_progress.failed": "River prewarm failed (%s failed plates); see logs"
+  "plaincraft.streams.loading_progress.failed": "River prewarm failed (%s failed plates); see logs",
+  "plaincraft.streams.loading_progress.initializing": "Initializing river engine; plate count pending",
+  "plaincraft.streams.loading_progress.failed_phase": "River %s failed (%s failed plates); see logs",
+  "plaincraft.streams.loading_progress.phase.initializing": "engine initialization",
+  "plaincraft.streams.loading_progress.phase.cache_check": "cache check",
+  "plaincraft.streams.loading_progress.phase.building": "plate build"
 }
