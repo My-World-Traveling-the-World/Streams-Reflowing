@@ -2,7 +2,7 @@
 
 ## 2026-12-24 两份独立审查交叉复核后的当前清单
 
-本轮基于 `976a18e4` 完成交叉复核和首批修复，当前交付包含工作区修改。44 项外审与独立发现的逐项裁决统一见[三模组合并复核](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-merged-review.md)。下方“仅剩实机”属于历史交付范围，当前进度以下列任务为准。
+本轮基于 `976a18e4` 完成交叉复核和首批修复，生产代码已提交 `e159d85` 并推送原 GitHub `main`。44 项外审与独立发现的逐项裁决统一见[三模组合并复核](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-merged-review.md)。下方“仅剩实机”属于历史交付范围，当前进度以下列任务为准。
 
 - [x] 重跑外审三模组探针，新增正式校准函数探针。预期高度 -30、0、15 实际均为 -63，64 对照正确，确认负数二分问题。
 - [x] SR-AUD-01 有效计划、缓存和保护消费者范围完成。高度门进入正式引擎，正式、轻量及备用计划与区块缓存按当前上限过滤，热改后同列重新求值。结构、洞穴和特征保护使用有效河道，交汇时轻量计划与正式施工共用主河槽选择，继续省去横向流向修正。
@@ -20,7 +20,7 @@
 
 最新 JDK 21 全量 `test remapJar planContractJar` 成功，`166/166`、42 份 XML，失败、错误和跳过均为 `0`。证据为 `build/verification-sr-tiered-plan-red-20261224.log`、`build/verification-sr-tiered-plan-full-20261224.log` 及同名完整 JSON。正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 为 `3384293` 字节，SHA-256 为 `3aa1a047b8d5380417da362c710d5271b3d170d0289b72940927a21a4b26b050`。
 
-继续 SR-AUD-03/05/06/07/08 及上述 SR-AUD-01 整轮短路论证。玩家 `maxRiverPlanY=1` 和既有 GPU 配置保持原值，河流完成 → 长城完整落盘与保护发布 → 道路严格串行，隔离服保持暂停。本批尚未部署。
+继续 SR-AUD-03/05/06/07/08 及上述 SR-AUD-01 整轮短路论证。玩家 `maxRiverPlanY=1` 和既有 GPU 配置保持原值，河流完成 → 长城完整落盘与保护发布 → 道路严格串行，隔离服保持暂停。北京时间 `16:05:45` 已只替换启用的道路、长城和河流对应包，其余 `521` 份文件摘要一致，记录见[三模组首批交付](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-first-fixes.md)。
 
 ## 2026-12-24 SR-PERF-03/04 完整插值复用与可选适配
 
