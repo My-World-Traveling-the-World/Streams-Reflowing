@@ -1,5 +1,19 @@
 # 河流开发指南与交接
 
+## 2026-12-24 SR-AUD-05/07 与 C12 第三批交接
+
+本批从 `b3dc11b1` 继续，最终全量 `205/205`、51 份 XML、失败/错误/跳过为零。源码、反例、正式构件及启用包部署统一见[第三批交付](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-third-fixes.md)。当前河流余项为 SR-AUD-01 整轮短路证明、SR-AUD-06 和 SR-AUD-08 的剩余范围，R7 另列。
+
+SR-AUD-05 修正为 `/streamsreflowing/opencl/` 下的正式内核资源，生产匿名采样器显式提供 GPU 上下文和当前海洋分类。只有原生同源高度进入此路径，改高预设和 RTF 继续原有语义。上下文弱键与弱值避免静态反持世界，世界关闭移除对应缓存。
+
+SR-AUD-07 捕获可选绑定的 `WrongMethodTypeException`，真正致命 Error 继续传播。RTF 完成列上限为 400,000，每次只逐出最旧一列，在途拥有者单独维护；失败、取消与中断后可重试。正式桥接隔离夹具覆盖缺 API、错签名、世界未就绪、并发、容量及流向，满容量后最近一千列重算为零。
+
+C12 移除池调整时重复访问 JDK 私有 workers 的逻辑，实际 `LowResGrid` 线程工厂为新建线程统一设置最低优先级。新增两项测试核对真实线程和已编译 Mixin，保留线程数动态调整。
+
+最终执行 `test remapJar planContractJar --offline --no-build-cache --max-workers=2 --rerun-tasks`。先前代理阶段的 203 项与旧包摘要属于中间产物，交付以根最终 205 项和第三批构件摘要为准。正式 JAR 的内核独立读取为 78,479 字符，实际 GPU 与 RTF 设备组合仍待 R7。
+
+玩家高度上限和 GPU 配置沿用现值。河流完成 → 长城全部计划持久化及完整保护发布 → 道路严格串行，隔离服和客户端保持暂停，部署与 GitHub 同步见第三批交付。
+
 ## 2026-12-24 SR-AUD-03 网格请求与保存窗口交接
 
 本批基于干净 `main` 的 `12ef8dc`，已完成 SR-AUD-03 源码、离线回归和打包。北京时间 `17:13:45` 已与道路、长城一起只替换客户端启用的三个对应包，其余 `521` 份文件逐项摘要一致，源码和文档同步原 GitHub `main`。当前任务以 `TASKS.md` 页首为准，部署、备份及远端核对统一见[第二批交付](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-second-fixes.md)。

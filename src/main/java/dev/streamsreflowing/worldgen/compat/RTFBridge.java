@@ -7,11 +7,15 @@ import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.ColumnKey;
 import dev.streamsreflowing.flow.RTFFlowUnderlay;
 import dev.streamsreflowing.platform.Services;
+import java.lang.invoke.WrongMethodTypeException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -40,7 +44,7 @@ public final class RTFBridge {
                     b = new Surface();
                     Constants.LOG.debug("Streams Reflowing: ReTerraForged bridge available.");
                 }
-                catch (LinkageError | ReflectiveOperationException throwable) {
+                catch (LinkageError | ReflectiveOperationException | WrongMethodTypeException throwable) {
                     b = null;
                     Constants.LOG.debug("Streams Reflowing: no ReTerraForged bridge ({}).", (Object)throwable.toString());
                 }
@@ -185,8 +189,10 @@ public final class RTFBridge {
         private final Object b;
         private final int c;
         private final ThreadLocal<Object> d;
-        private final Map<Long, RtfCellAccess.Sample> e = new ConcurrentHashMap<>();
-        private static final int f = 400000;
+        private static final int MAX_CACHED_COLUMNS = 400_000;
+        private final Map<Long, RtfCellAccess.Sample> samples = new ConcurrentHashMap<>();
+        private final Map<Long, CompletableFuture<RtfCellAccess.Sample>> pending = new ConcurrentHashMap<>();
+        private final ArrayDeque<Long> insertionOrder = new ArrayDeque<>();
 
         Handle(Surface surface, Object object, int n) {
             this.a = surface;
@@ -204,10 +210,46 @@ public final class RTFBridge {
 
         private RtfCellAccess.Sample sample(int x, int z) {
             long key = ColumnKey.of(x, z);
-            var cached = e.get(key);
+            var cached = samples.get(key);
             if (cached != null) return cached;
-            if (e.size() >= f) e.clear();
-            return e.computeIfAbsent(key, ignored -> a.cells.sample(b, d.get(), x, z, c));
+            var result = new CompletableFuture<RtfCellAccess.Sample>();
+            var existing = pending.putIfAbsent(key, result);
+            if (existing != null) return await(existing);
+            try {
+                cached = samples.get(key);
+                if (cached == null) {
+                    cached = a.cells.sample(b, d.get(), x, z, c);
+                    retain(key, cached);
+                }
+                result.complete(cached);
+                return cached;
+            } catch (RuntimeException | Error failure) {
+                result.completeExceptionally(failure);
+                throw failure;
+            } finally {
+                pending.remove(key, result);
+            }
+        }
+
+        private void retain(long key, RtfCellAccess.Sample sample) {
+            // 只串行发布完成值和逐出一列，在途拥有者不参与容量清理。
+            synchronized (insertionOrder) {
+                if (samples.size() >= MAX_CACHED_COLUMNS) {
+                    samples.remove(insertionOrder.removeFirst());
+                }
+                samples.put(key, sample);
+                insertionOrder.addLast(key);
+            }
+        }
+
+        private static RtfCellAccess.Sample await(CompletableFuture<RtfCellAccess.Sample> result) {
+            try {
+                return result.join();
+            } catch (CompletionException failure) {
+                if (failure.getCause() instanceof RuntimeException cause) throw cause;
+                if (failure.getCause() instanceof Error cause) throw cause;
+                throw failure;
+            }
         }
 
         public double height(int n, int n2) {

@@ -1,6 +1,8 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
 import dev.streamsreflowing.core.terrain.TerrainSampler;
+import dev.streamsreflowing.core.river.RiverFlowField;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,7 +54,8 @@ public final class StreamsGpuTerrainSampler {
     private static final double MAX_GPU_SHARE = 0.18D;
     private static final double MIN_GPU_SHARE = 0.05D;
     private static final Map<ServerLevel, Holder> HOLDERS = new ConcurrentHashMap<>();
-    private static final Map<TerrainSampler, SamplerContext> CONTEXTS =
+    // 上下文包含世界与原生采样器，弱值避免静态缓存经世界状态反持弱键。
+    private static final Map<TerrainSampler, WeakReference<SamplerContext>> CONTEXTS =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Set<String> LOGGED_DIAGNOSTICS = ConcurrentHashMap.newKeySet();
     private static final Object CREATION_LOCK = new Object();
@@ -351,6 +354,12 @@ public final class StreamsGpuTerrainSampler {
     }
 
     public static void close(ServerLevel level) {
+        synchronized (CONTEXTS) {
+            CONTEXTS.entrySet().removeIf(entry -> {
+                SamplerContext context = entry.getValue().get();
+                return context == null || context.level() == level;
+            });
+        }
         Holder holder = HOLDERS.remove(level);
         if (holder != null) {
             holder.close();
@@ -407,24 +416,35 @@ public final class StreamsGpuTerrainSampler {
         if (sampler == null) {
             return null;
         }
-        SamplerContext cached = CONTEXTS.get(sampler);
-        if (cached != null) {
-            return cached;
+        synchronized (CONTEXTS) {
+            WeakReference<SamplerContext> reference = CONTEXTS.get(sampler);
+            SamplerContext cached = reference == null ? null : reference.get();
+            if (cached != null) {
+                return cached;
+            }
+            SamplerContext found = findContext(sampler, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+            if (found != null) {
+                CONTEXTS.put(sampler, new WeakReference<>(found));
+            } else {
+                logOnce("sampler-chain:" + sampler.getClass().getName(),
+                        "Streams GPU sampling could not locate an exact StreamsWorldgen sampler. chain="
+                                + samplerChain(sampler));
+            }
+            return found;
         }
-        SamplerContext found = findContext(sampler, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
-        if (found != null) {
-            CONTEXTS.put(sampler, found);
-        } else {
-            logOnce("sampler-chain:" + sampler.getClass().getName(),
-                    "Streams GPU sampling could not locate an exact StreamsWorldgen sampler. chain="
-                            + samplerChain(sampler));
-        }
-        return found;
     }
 
     private static SamplerContext findContext(TerrainSampler sampler, Set<Object> visited, int depth) {
         if (sampler == null || depth > 10 || !visited.add(sampler)) {
             return null;
+        }
+        WeakReference<SamplerContext> reference = CONTEXTS.get(sampler);
+        SamplerContext cached = reference == null ? null : reference.get();
+        if (cached != null) {
+            return cached;
+        }
+        if (sampler instanceof ContextSource source) {
+            return source.gpuContext();
         }
         if (sampler.getClass().getName().equals("dev.streamsreflowing.worldgen.StreamsWorldgen$1")) {
             return inspectBaseSampler(sampler);
@@ -509,8 +529,16 @@ public final class StreamsGpuTerrainSampler {
         logOnce("sampler-context-ready",
                 "Streams GPU sampler context resolved: dimension=" + level.dimension().location()
                         + ", fastOceanSkip=" + fastOceanSkip + ", exactTerrain=true.");
-        return new SamplerContext(level, landHeight, fastOceanSkip, biomeSource, climateSampler,
-                oceanProbeY == null ? 0 : oceanProbeY);
+        BiomeSource source = biomeSource;
+        Climate.Sampler climate = climateSampler;
+        int probeY = oceanProbeY == null ? 0 : oceanProbeY;
+        RiverFlowField.BiomeClass classifier = (x, z) -> {
+            boolean ocean = source.getNoiseBiome(
+                    QuartPos.fromBlock(x), probeY, QuartPos.fromBlock(z), climate)
+                    .is(BiomeTags.IS_OCEAN);
+            return ocean ? 2 : 0;
+        };
+        return new SamplerContext(level, landHeight, fastOceanSkip, classifier);
     }
 
     private static ObfuscatedSamplerFields inspectObfuscatedSampler(TerrainSampler sampler) {
@@ -637,13 +665,15 @@ public final class StreamsGpuTerrainSampler {
         return null;
     }
 
-    private record SamplerContext(ServerLevel level, TerrainSampler landHeight,
-                                  boolean fastOceanSkip, BiomeSource biomeSource,
-                                  Climate.Sampler climateSampler, int oceanProbeY) {
+    /** 正式采样器显式声明精确高度与同源海洋分类，避免依赖匿名类捕获字段布局。 */
+    public interface ContextSource extends TerrainSampler {
+        SamplerContext gpuContext();
+    }
+
+    public record SamplerContext(ServerLevel level, TerrainSampler landHeight,
+                                 boolean fastOceanSkip, RiverFlowField.BiomeClass oceanClassifier) {
         boolean isOcean(int x, int z) {
-            return fastOceanSkip && biomeSource.getNoiseBiome(
-                    QuartPos.fromBlock(x), oceanProbeY, QuartPos.fromBlock(z), climateSampler)
-                    .is(BiomeTags.IS_OCEAN);
+            return fastOceanSkip && oceanClassifier.classify(x, z) == 2;
         }
     }
 

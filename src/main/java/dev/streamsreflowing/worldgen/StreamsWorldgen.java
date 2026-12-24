@@ -4,6 +4,7 @@
 package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.Constants;
+import dev.streamsreflowing.compat.streamscontrol.StreamsGpuTerrainSampler;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.river.RiverFlowField;
@@ -214,7 +215,7 @@ public final class StreamsWorldgen {
                 densityFunction = randomState.router().initialDensityWithoutJaggedness();
             }
             DensityFunction densityFunction2 = densityFunction;
-            TerrainSampler terrainSampler5 = new TerrainSampler(){
+            TerrainSampler terrainSampler5 = new StreamsGpuTerrainSampler.ContextSource(){
                 final /* synthetic */ boolean h;
                 final /* synthetic */ TerrainSampler i;
                 final /* synthetic */ int j;
@@ -295,6 +296,16 @@ public final class StreamsWorldgen {
                 @Override
                 public boolean batchCapable() {
                     return false;
+                }
+
+                @Override
+                public StreamsGpuTerrainSampler.SamplerContext gpuContext() {
+                    // 分段修正与可选 RTF 高度仍由各自采样器负责。
+                    if (handle != null || this.i != this.m) {
+                        return null;
+                    }
+                    return new StreamsGpuTerrainSampler.SamplerContext(
+                            this.s, this.i, this.h, biomeClass);
                 }
 
                 @Override

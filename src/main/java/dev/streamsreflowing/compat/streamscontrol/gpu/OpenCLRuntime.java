@@ -31,7 +31,7 @@ public final class OpenCLRuntime implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("PlainCraft Streams GPU");
     private static final String KERNEL_RESOURCE =
-            "/assets/streamsreflowing/opencl/StreamsExactHeightKernel.cl";
+            "/streamsreflowing/opencl/StreamsExactHeightKernel.cl";
     private static final Object RUNTIME_LOCK = new Object();
     private static final Map<RuntimeKey, OpenCLRuntime> RUNTIMES = new LinkedHashMap<>();
 
