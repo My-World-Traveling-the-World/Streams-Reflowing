@@ -63,7 +63,7 @@ final class StreamsRuntimeLoadPolicy {
         if (chunkyActive()) return 0;
         int maximum = hardMaximumThreads();
         Integer adaptive = adaptiveThreads(maximum);
-        if (adaptive != null) return Math.max(1, Math.min(maximum, adaptive));
+        if (adaptive != null) return Math.max(0, Math.min(maximum, adaptive));
         return fallbackThreads(
                 maximum,
                 chunkyActive(),

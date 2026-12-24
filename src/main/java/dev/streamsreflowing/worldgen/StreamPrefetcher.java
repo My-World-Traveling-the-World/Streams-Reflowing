@@ -1,10 +1,8 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.compat.streamscontrol.StreamsStartupProgress;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateKey;
@@ -27,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -40,6 +39,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 
+/** 调度需求建板和推测预取，水流网格的同键任务与完成通知由独立队列合并。 */
 public final class StreamPrefetcher {
     private static final int a = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors() - 2, Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
     private static final ThreadPoolExecutor b = new ThreadPoolExecutor(a, a, 0L, TimeUnit.MILLISECONDS, new PriorityBlockingQueue<Runnable>(), runnable -> {
@@ -71,10 +71,8 @@ public final class StreamPrefetcher {
     private static final Set<Long> q = ConcurrentHashMap.newKeySet();
     private static final Set<Long> r = ConcurrentHashMap.newKeySet();
     private static final Set<Long> s = ConcurrentHashMap.newKeySet();
-    private static final Set<Long> t = ConcurrentHashMap.newKeySet();
+    private static final FlowGridTasks GRID_TASKS = new FlowGridTasks();
     private static final int u = 128;
-    private static final ConcurrentHashMap<Long, Long> v = new ConcurrentHashMap();
-    private static final ConcurrentHashMap<Long, Runnable> w = new ConcurrentHashMap();
     private static final int x = 12;
     private static final int y = 8;
     private static final double z = 25.0;
@@ -127,7 +125,6 @@ public final class StreamPrefetcher {
      * WARNING - void declaration
      */
     public static void onServerTick(MinecraftServer minecraftServer) {
-        Iterator<Runnable> object;
         boolean bl;
         FlowTrace.maybeReport();
         if (LANE_DIAG) {
@@ -143,6 +140,9 @@ public final class StreamPrefetcher {
         if (J) {
             return;
         }
+        if ((I & 3) == 0) GRID_TASKS.retryPending(12);
+        // 玩家已请求的网格仍可完成；推测预取在保存、巡航或预生成独占时退让。
+        if (StreamsPrewarmService.runtimePrefetchThreads() <= 0) return;
         if (!Services.PLATFORM.generateRivers()) {
             if (Services.PLATFORM.flowVanillaRivers()) {
                 for (ServerLevel serverLevel : minecraftServer.getAllLevels()) {
@@ -152,19 +152,7 @@ public final class StreamPrefetcher {
             }
             return;
         }
-        boolean bl2 = bl = !w.isEmpty();
-        if (bl && (I & 3) == 0) {
-            int n = 12;
-            object = w.values().iterator();
-            ArrayList<Runnable> object2 = new ArrayList<Runnable>(n);
-            while (object.hasNext() && object2.size() < n) {
-                object2.add((Runnable)object.next());
-                object.remove();
-            }
-            for (Runnable runnable : object2) {
-                runnable.run();
-            }
-        }
+        boolean bl2 = bl = GRID_TASKS.hasParked();
         if ((I & 0x1F) != 0) {
             return;
         }
@@ -248,8 +236,8 @@ public final class StreamPrefetcher {
         if ((n = Math.max(0, n - StreamPrefetcher.b())) >= 1 && n <= 2 && StreamPrefetcher.a(minecraftServer) > 42.0) {
             --n;
         }
-        int n4 = w.size();
-        if (!bl32 && (bl || n4 > 0)) {
+        boolean hasParkedGrids = GRID_TASKS.hasParked();
+        if (!bl32 && (bl || hasParkedGrids)) {
             n = Math.max(n, 2);
         }
         StreamPrefetcher.a(n);
@@ -331,6 +319,7 @@ public final class StreamPrefetcher {
             // 上面紧急通道的下限可能把 n2 抬到 2~3；预热期一律压平到最小宽度 1。
             n2 = 1;
         }
+        n2 = Math.min(n2, Math.max(1, StreamsPrewarmService.runtimePrefetchThreads()));
         if (b.getCorePoolSize() != n2 || b.getMaximumPoolSize() != n2) {
             if (n2 >= b.getMaximumPoolSize()) {
                 b.setMaximumPoolSize(n2);
@@ -354,9 +343,7 @@ public final class StreamPrefetcher {
         q.clear();
         r.clear();
         s.clear();
-        t.clear();
-        w.clear();
-        v.clear();
+        GRID_TASKS.cancel(null);
         A.clear();
     }
 
@@ -422,49 +409,39 @@ public final class StreamPrefetcher {
         }
     }
 
-    public static void submitGridBuild(ServerLevel serverLevel, RiverEngine riverEngine, RiverFlowField.BiomeClass biomeClass, RiverFlowField.OrientationField orientationField, boolean bl, int n, int n2, boolean bl2, Runnable runnable) {
-        long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-        if (!bl2 && !t.add(l)) {
-            return;
-        }
-        (bl2 ? d : b).execute(new PrioritizedTask(bl2 ? 0 : 2, e.getAndIncrement(), () -> {
-            boolean bl3 = true;
-            try {
-                Long l2;
-                if (StreamFlowGrid.peek(n, n2) == null || StreamFlowGrid.isIncomplete(n, n2)) {
-                    if (!StreamPrefetcher.a(riverEngine, biomeClass, orientationField, bl, n, n2, bl2)) {
-                        if (bl2) {
-                            boolean bl4;
-                            w.putIfAbsent(l, () -> StreamPrefetcher.submitGridBuild(serverLevel, riverEngine, biomeClass, orientationField, bl, n, n2, true, runnable));
-                            boolean bl5 = bl4 = v.putIfAbsent(l, System.currentTimeMillis()) == null;
-                            if (bl4) {
-                                StreamFlowGrid.buildProvisional(serverLevel, riverEngine, biomeClass, orientationField, bl, n, n2);
-                                if (runnable != null) {
-                                    runnable.run();
-                                }
-                            }
-                            bl3 = false;
-                        }
-                        return;
+    public static void submitGridBuild(ServerLevel level, RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orientation, boolean flowRivers, int chunkX, int chunkZ, boolean demand, Runnable completion) {
+        submitGridBuild(level, engine, classifier, orientation, flowRivers, chunkX, chunkZ,
+                demand, completion, demand ? d : b);
+    }
+
+    /** 保留正式调度入口，只将执行器作为可控的测试边界。 */
+    static void submitGridBuild(ServerLevel level, RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orientation, boolean flowRivers, int chunkX, int chunkZ, boolean demand, Runnable completion, Executor executor) {
+        long key = (long)chunkX << 32 ^ (long)chunkZ & 0xFFFFFFFFL;
+        long[] parkedSince = {0L};
+        Executor prioritized = work -> executor.execute(
+                new PrioritizedTask(demand ? 0 : 2, e.getAndIncrement(), work));
+        GRID_TASKS.submit(engine, key, demand, prioritized, requested -> {
+            if (!requested && StreamsPrewarmService.runtimePrefetchThreads() <= 0) return true;
+            if (StreamFlowGrid.peek(chunkX, chunkZ) == null || StreamFlowGrid.isIncomplete(chunkX, chunkZ)) {
+                if (!StreamPrefetcher.a(engine, classifier, orientation, flowRivers, chunkX, chunkZ, requested)) {
+                    if (requested && parkedSince[0] == 0L) {
+                        parkedSince[0] = System.currentTimeMillis();
+                        StreamFlowGrid.buildProvisional(level, engine, classifier,
+                                orientation, flowRivers, chunkX, chunkZ);
                     }
-                    StreamFlowGrid.getOrBuild(serverLevel, riverEngine, biomeClass, orientationField, bl, n, n2);
+                    return false;
                 }
-                if ((l2 = v.remove(l)) != null && FlowTrace.ON) {
-                    FlowTrace.parkedDelivery(System.currentTimeMillis() - l2);
-                }
+                StreamFlowGrid.getOrBuild(level, engine, classifier, orientation, flowRivers, chunkX, chunkZ);
             }
-            catch (Throwable throwable) {
-                Constants.LOG.warn("Flow-grid build at chunk ({},{}) failed", n, n2, throwable);
+            if (parkedSince[0] != 0L && FlowTrace.ON) {
+                FlowTrace.parkedDelivery(System.currentTimeMillis() - parkedSince[0]);
             }
-            finally {
-                if (!bl2) {
-                    t.remove(l);
-                }
-                if (bl3 && runnable != null) {
-                    runnable.run();
-                }
-            }
-        }));
+            return true;
+        }, completion);
+    }
+
+    public static void cancelGridBuilds(RiverEngine engine) {
+        GRID_TASKS.cancel(engine);
     }
 
     private static boolean a(RiverEngine riverEngine, RiverFlowField.BiomeClass biomeClass, RiverFlowField.OrientationField orientationField, boolean bl, int n, int n2, boolean bl2) {
@@ -537,7 +514,8 @@ public final class StreamPrefetcher {
     }
 
     private static boolean prefetchAllowed(RiverEngine engine) {
-        return !engine.isClosed() && (!PREWARM_PREFETCH_ALLOWED || engine.speculativePrefetchAllowed());
+        return !engine.isClosed() && StreamsPrewarmService.runtimePrefetchThreads() > 0
+                && (!PREWARM_PREFETCH_ALLOWED || engine.speculativePrefetchAllowed());
     }
 
     private static void enqueueDemand(Runnable build) {

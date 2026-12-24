@@ -1,6 +1,32 @@
 # 河流开发指南与交接
 
-## 2026-12-24 两份独立审查合并交接
+## 2026-12-24 SR-AUD-03 网格请求与保存窗口交接
+
+本批基于干净 `main` 的 `12ef8dc`，已完成 SR-AUD-03 源码、离线回归和打包。北京时间 `17:13:45` 已与道路、长城一起只替换客户端启用的三个对应包，其余 `521` 份文件逐项摘要一致，源码和文档同步原 GitHub `main`。当前任务以 `TASKS.md` 页首为准，部署、备份及远端核对统一见[第二批交付](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-second-fixes.md)。
+
+`FlowGridTasks` 按河流引擎实例和区块合并一个在途拥有者及全部完成通知，普通预取可升级为玩家需求，等待依赖时保留请求者，拒绝提交和失败后允许下次扫描重试。关闭会话会释放未完成通知，旧任务迟到不能移除同坐标的新世界任务。`StreamPrefetcher` 保留临时网格供本地物理查询，向请求玩家的送达通知在最终缓存就绪后执行。
+
+`FlowGridDelivery` 维护每位玩家的 pending 和 sent。反复扫描只登记一个等待回调，最终缓存命中后立即记 sent，最终空网格也结束重复扫描。失败释放 pending，同 UUID 的新连接使用新状态，旧世界或离开视距前的迟到通知不能消费新认领。旧实现缓存就绪后的下一次扫描本来就会记 sent，本批修复的是完成前重复任务与广播回调。
+
+实际推测预取接入运行期负载建议，保存、巡航和 Chunky 独占期间暂停，线程建议 `0` 保持暂停语义。已被区块明确请求的需求建板仍走独立通道。保存入口由正式 `saveAllChunks` 的 `WrapMethod` 包装，以 `try/finally` 归还幂等令牌，覆盖原方法正常、异常和嵌套退出。令牌携带会话代际，旧世界迟到退出不能减少新世界保存深度。
+
+`StreamFlowGrid` 的计算和原始瓦片发布核对缓存代际，清理同时移除 INCOMPLETE，旧世界清理前启动的构建不能重新发布结果。新职责类及修改入口已补中文说明。
+
+正式 `submitGridBuild` 控制执行器红例先复现 1 项失败，同键 8 次急件会各自排队。修复后新增 22 项回归，JDK 21 执行 `test remapJar planContractJar --max-workers=2 --console=plain` 成功，`188/188`、47 份 XML，失败、错误和跳过均为 `0`。
+
+| 证据或构件 | 本批结果 |
+| --- | --- |
+| 红例日志 | `build/verification-sr-aud03-red-20261224.log`，1 项失败 |
+| 针对性绿例 | `build/verification-sr-aud03-targeted-20261224.log` |
+| 全量日志与完整摘要 | `build/verification-sr-aud03-full-20261224.log`、`build/verification-sr-aud03-full-20261224.json` |
+| 正式包 | `build/libs/streamsreflowing-2.12.8-fix19.jar`，3396102 字节 |
+| 正式包 SHA-256 | `612a36582f8ac3753c2ac0f3d9016e08352f16ca96e6f555782e1bcc98733ef3` |
+| 契约包 | `build/contract/streams-plan-api.jar`，11953 字节 |
+| 契约包 SHA-256 | `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd` |
+
+本批覆盖生产任务入口、真实缓存计算、正式保存包装体和受控线程时序，未启动客户端、隔离服或服务端 GameTest。真实 Mixin 应用、网络传输、负载反馈下的整体表现与冷暖耗时继续留 R7。SR-AUD-01 整轮提前短路及 SR-AUD-05/06/07/08 继续按清单推进。玩家 `maxRiverPlanY=1`、GPU 配置和河流完成 → 长城完整落盘与保护发布 → 道路的严格串行保持原值。
+
+## 2026-12-24 两份独立审查首批合并交接
 
 本轮基于 `976a18e4` 完成交叉复核及 SR-AUD-01/02/04 首批修复，生产代码已提交 `e159d85` 并推送原 GitHub `main`。两份报告及独立探针的正式裁决见[三模组合并复核](../roadweaver-next/docs/maintenance/2026-12-24-independent-audits-merged-review.md)，后续任务见 `TASKS.md` 页首。
 

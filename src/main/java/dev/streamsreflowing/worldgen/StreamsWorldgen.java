@@ -542,7 +542,10 @@ public final class StreamsWorldgen {
             riverEngine = a.remove(serverLevel);
             if (riverEngine != null) WORLDGEN_ENGINES.detach(serverLevel.getChunkSource().randomState(), riverEngine);
         }
-        if (riverEngine != null) riverEngine.close();
+        if (riverEngine != null) {
+            riverEngine.close();
+            StreamPrefetcher.cancelGridBuilds(riverEngine);
+        }
         RiverFlowFields.unloadLevel(serverLevel);
     }
 

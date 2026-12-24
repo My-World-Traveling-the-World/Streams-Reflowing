@@ -83,6 +83,8 @@ public final class StreamsPrewarmService {
     private static final AtomicLong SERVER_TICKS = new AtomicLong();
     /** 保存窗口深度计数:>0 表示服务端正在写盘(含嵌套调用)。 */
     private static final AtomicInteger SAVING_DEPTH = new AtomicInteger();
+    private static final Object SAVING_GATE = new Object();
+    private static long savingGeneration;
     private static final ConcurrentHashMap<ServerLevel, WorldState> STATES = new ConcurrentHashMap<>();
     private static final StartupExecutorPool STARTUP_EXECUTOR = new StartupExecutorPool();
     private static final ThreadPoolExecutor RUNTIME_EXECUTOR = new ThreadPoolExecutor(
@@ -336,22 +338,47 @@ public final class StreamsPrewarmService {
         }
         STARTUP_EXECUTOR.stop();
         if (level != null) StreamsGpuTerrainSampler.close(level);
+        resetSavingSession();
     }
 
-    /**
-     * 保存窗口避让:服务端开始写盘时进入,写盘结束时退出。plate build 在
-     * 保存期间退让,避免一边写盘一边继续改 chunk 放大脏数据量。
-     */
-    public static void enterSaving() {
-        SAVING_DEPTH.incrementAndGet();
+    /** 一次保存拥有一个令牌，嵌套调用分别结清，关闭两次也不会消费别人的深度。 */
+    public static SavingToken beginSaving() {
+        synchronized (SAVING_GATE) {
+            SAVING_DEPTH.incrementAndGet();
+            return new SavingToken(savingGeneration);
+        }
     }
 
-    public static void exitSaving() {
-        SAVING_DEPTH.updateAndGet(value -> Math.max(0, value - 1));
+    public static final class SavingToken implements AutoCloseable {
+        private boolean closed;
+        private final long generation;
+
+        private SavingToken(long generation) { this.generation = generation; }
+
+        @Override public void close() {
+            synchronized (SAVING_GATE) {
+                if (closed) return;
+                closed = true;
+                if (generation == savingGeneration) SAVING_DEPTH.decrementAndGet();
+            }
+        }
     }
 
-    private static boolean isSaving() {
+    /** 世界切换独立结算保存窗口，旧世界的迟到 finally 不能归还新世界的令牌。 */
+    public static void resetSavingSession() {
+        synchronized (SAVING_GATE) {
+            savingGeneration++;
+            SAVING_DEPTH.set(0);
+        }
+    }
+
+    static boolean isSaving() {
         return SAVING_DEPTH.get() > 0;
+    }
+
+    /** 推测预取共用运行期负载口径，已被区块明确请求的板块仍走独立需求通道。 */
+    public static int runtimePrefetchThreads() {
+        return isSaving() ? 0 : StreamsRuntimeLoadPolicy.recommendedThreads();
     }
 
     private static int scheduleRuntime(WorldState state, EngineContext context, PlateKey plate) {

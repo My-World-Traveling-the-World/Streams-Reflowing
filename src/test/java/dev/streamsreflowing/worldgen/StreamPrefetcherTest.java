@@ -8,7 +8,9 @@ import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverNetwork;
+import dev.streamsreflowing.flow.StreamFlowGrid;
 import java.util.List;
+import java.util.ArrayDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,6 +18,53 @@ import org.junit.jupiter.api.Test;
 
 /** 水流网格的实际需求不受推测预取许可限制，被动扫描则不能抢先建板。 */
 class StreamPrefetcherTest {
+    @Test void repeatedDemandSharesOneQueuedGridOwner() {
+        var engine = new RiverEngine(41, StreamsConfig.defaults(),
+                (x, z) -> fail("排队期间不应采样"));
+        var tasks = new ArrayDeque<Runnable>();
+        try {
+            for (int request = 0; request < 8; request++) {
+                StreamPrefetcher.submitGridBuild(null, engine, null, null, false, 3, 4,
+                        true, null, tasks::add);
+            }
+            assertEquals(1, tasks.size(), "同键急件重复扫描必须共享一个在途任务");
+        } finally {
+            engine.close();
+            StreamPrefetcher.clearPending();
+        }
+    }
+
+    @Test void mergedFormalEntryNotifiesEveryRequesterAfterTheFinalCacheIsReady() {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("应加载空河网"));
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey key) {
+                return NetworkTracer.assemble(key, List.of(), List.of(), config);
+            }
+            @Override public void save(PlateKey key, RiverNetwork network) { fail("无需重存"); }
+        });
+        var tasks = new ArrayDeque<Runnable>();
+        var completed = new AtomicInteger();
+        try {
+            StreamFlowGrid.getOrBuild(null, engine, null, null, false, 3, 4);
+            assertNotNull(StreamFlowGrid.peek(3, 4));
+            for (int request = 0; request < 8; request++) {
+                StreamPrefetcher.submitGridBuild(null, engine, null, null, false, 3, 4,
+                        true, () -> {
+                            assertNotNull(StreamFlowGrid.peek(3, 4));
+                            completed.incrementAndGet();
+                        }, tasks::add);
+            }
+            assertEquals(1, tasks.size());
+            tasks.remove().run();
+            assertEquals(8, completed.get());
+        } finally {
+            engine.close();
+            StreamPrefetcher.clearPending();
+            StreamFlowGrid.clear();
+        }
+    }
+
     @Test void requestedFlowGridLoadsMissingPlateWhenSpeculativePrefetchIsDenied() throws Exception {
         var config = StreamsConfig.defaults();
         var engine = new RiverEngine(41, config, (x, z) -> fail("应从磁盘恢复河网"));

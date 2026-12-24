@@ -9,6 +9,7 @@ import dev.streamsreflowing.StreamsReflowing;
 import dev.streamsreflowing.command.RegenPending;
 import dev.streamsreflowing.command.StreamsCommands;
 import dev.streamsreflowing.compat.FlowingFluidsCompat;
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.fabric.StreamsConfigFabric;
 import dev.streamsreflowing.fabric.compat.SableFlowCompat;
 import dev.streamsreflowing.fabric.fluid.StreamFluids;
@@ -98,6 +99,8 @@ implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             // 换周目只重开接单；旧世界的板块缓存保持关闭。
             StreamPrefetcher.onServerStarting();
+            StreamFlowNet.clearServer();
+            StreamsPrewarmService.resetSavingSession();
             StreamsConfigFabric.load();
         });
         ServerLifecycleEvents.SERVER_STARTING.register(server -> RegenPending.applyAtBoot(server));
@@ -118,6 +121,7 @@ implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             StreamPrefetcher.onServerStopping();
+            StreamFlowNet.clearServer();
             StreamsWorldgen.clearActive();
         });
         ServerWorldEvents.UNLOAD.register((server, world) -> StreamsWorldgen.unloadLevel(world));

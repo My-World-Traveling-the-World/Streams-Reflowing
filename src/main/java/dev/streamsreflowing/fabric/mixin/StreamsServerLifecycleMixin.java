@@ -1,6 +1,8 @@
 package dev.streamsreflowing.fabric.mixin;
 
 import java.util.function.BooleanSupplier;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import net.shiroha233.roadweaver.api.outgoing.RiverReadinessBroadcast;
 import net.minecraft.core.BlockPos;
@@ -13,7 +15,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 // 保留既有优先级；依赖顺序由就绪契约确认，不能仅靠源码优先级推断最终注入次序。
 @Mixin(value = MinecraftServer.class, priority = 900)
@@ -54,27 +55,19 @@ public abstract class StreamsServerLifecycleMixin {
         StreamsPrewarmService.tick((MinecraftServer) (Object) this);
     }
 
-    // 保存窗口避让:进入/退出 saveAllChunks(自动保存与手动保存都会走到这),
-    // 让 runtime plate build 在写盘期间退让,避免边写边改放大脏 chunk 量。
-    // 注意 saveAllChunks(boolean,boolean,boolean) 返回 boolean,故用
-    // CallbackInfoReturnable<Boolean> 而不是 CallbackInfo。
-    @Inject(method = "saveAllChunks", at = @At("HEAD"))
-    private void plaincraft$enterSaving(boolean suppressLogs, boolean flush, boolean forced,
-            CallbackInfoReturnable<Boolean> cir) {
-        StreamsPrewarmService.enterSaving();
-    }
-
-    @Inject(method = "saveAllChunks", at = @At("TAIL"))
-    private void plaincraft$exitSaving(boolean suppressLogs, boolean flush, boolean forced,
-            CallbackInfoReturnable<Boolean> cir) {
-        StreamsPrewarmService.exitSaving();
+    /** 自动、手动和嵌套保存都在异常退出时归还令牌，避免运行期预取永久暂停。 */
+    @WrapMethod(method = "saveAllChunks")
+    private boolean plaincraft$withSaving(boolean suppressLogs, boolean flush, boolean forced,
+            Operation<Boolean> original) {
+        try (var saving = StreamsPrewarmService.beginSaving()) {
+            return original.call(suppressLogs, flush, forced);
+        }
     }
 
     @Inject(method = "stopServer", at = @At("HEAD"))
     private void plaincraft$stopStreamsPrewarm(CallbackInfo ci) {
         StreamsPrewarmService.stop((MinecraftServer) (Object) this);
-        // Clear the "rivers ready" flag so the next save starts clean. Subscribers stay
-        // registered - they belong to the mod lifecycle, not the save lifecycle.
+        // 清理本存档的就绪结果，模组生命周期订阅者继续等待下个世界。
         RiverReadinessBroadcast.reset();
     }
 }

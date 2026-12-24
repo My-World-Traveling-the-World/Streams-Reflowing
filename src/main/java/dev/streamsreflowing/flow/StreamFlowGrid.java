@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package dev.streamsreflowing.flow;
 
 import dev.streamsreflowing.core.RiverEngine;
@@ -17,10 +14,12 @@ import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CancellationException;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 
+/** 生成和缓存区块水流方向，临时网格与最终网格共同受世界发布代际约束。 */
 public final class StreamFlowGrid {
     public static final int SIZE = 256;
     public static final byte NONE = -1;
@@ -48,6 +47,8 @@ public final class StreamFlowGrid {
     private static final ConcurrentLinkedQueue<Long> ORDER;
     private static final Set<Long> INCOMPLETE;
     private static final RawFlowTiles.Tile STILL_TILE;
+    private static final Object CACHE_GATE = new Object();
+    private static volatile long cacheGeneration;
 
     private StreamFlowGrid() {
     }
@@ -115,19 +116,19 @@ public final class StreamFlowGrid {
     }
 
     public static byte[] getOrBuild(ServerLevel level, RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orient, boolean flowRivers, int cx, int cz) {
+        long generation = cacheGeneration;
         long k = StreamFlowGrid.key(cx, cz);
         byte[] cached = CACHE.get(k);
         if (cached != null && !INCOMPLETE.contains(k)) {
             return cached.length == 0 ? null : cached;
         }
         FlowTrace.gridBuilds.incrementAndGet();
-        byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, false, null);
-        byte[] out = StreamFlowGrid.cache(k, grid, cached == null);
-        INCOMPLETE.remove(k);
-        return out;
+        byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, false, null, generation);
+        return StreamFlowGrid.cache(k, grid, cached == null, false, engine, generation);
     }
 
     public static byte[] buildProvisional(ServerLevel level, RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orient, boolean flowRivers, int cx, int cz) {
+        long generation = cacheGeneration;
         long k = StreamFlowGrid.key(cx, cz);
         byte[] cached = CACHE.get(k);
         if (cached != null) {
@@ -135,15 +136,12 @@ public final class StreamFlowGrid {
         }
         FlowTrace.gridBuilds.incrementAndGet();
         boolean[] incomplete = new boolean[]{false};
-        byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, true, incomplete);
-        byte[] out = StreamFlowGrid.cache(k, grid, true);
-        if (incomplete[0]) {
-            INCOMPLETE.add(k);
-        }
-        return out;
+        byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, true, incomplete, generation);
+        return StreamFlowGrid.cache(k, grid, true, incomplete[0], engine, generation);
     }
 
-    private static byte[] cache(long k, byte[] grid, boolean newEntry) {
+    private static byte[] cache(long k, byte[] grid, boolean newEntry, boolean incomplete,
+                                RiverEngine engine, long generation) {
         Long old;
         boolean any = false;
         for (byte b : grid) {
@@ -151,13 +149,17 @@ public final class StreamFlowGrid {
             any = true;
             break;
         }
-        CACHE.put(k, any ? grid : EMPTY);
-        if (newEntry) {
-            ORDER.add(k);
-        }
-        while (CACHE.size() > 4096 && (old = ORDER.poll()) != null) {
-            CACHE.remove(old);
-            INCOMPLETE.remove(old);
+        synchronized (CACHE_GATE) {
+            // 构建不持锁，发布时核对世界代际，关闭后迟到结果不能污染下个存档。
+            if (generation != cacheGeneration || engine.isClosed()) return null;
+            CACHE.put(k, any ? grid : EMPTY);
+            if (incomplete) INCOMPLETE.add(k);
+            else INCOMPLETE.remove(k);
+            if (newEntry) ORDER.add(k);
+            while (CACHE.size() > 4096 && (old = ORDER.poll()) != null) {
+                CACHE.remove(old);
+                INCOMPLETE.remove(old);
+            }
         }
         return (byte[])(any ? grid : null);
     }
@@ -176,7 +178,7 @@ public final class StreamFlowGrid {
         return RiverFlowFields.flowRadAt(classifier, orient, x, z);
     }
 
-    private static byte[] build(RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orient, boolean flowRivers, int cx, int cz, boolean readyOnly, boolean[] incomplete) {
+    private static byte[] build(RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orient, boolean flowRivers, int cx, int cz, boolean readyOnly, boolean[] incomplete, long generation) {
         double wgt;
         int di;
         boolean useRivers;
@@ -223,7 +225,7 @@ public final class StreamFlowGrid {
                     tiles[tz * 3 + tx] = STILL_TILE;
                     continue;
                 }
-                tiles[tz * 3 + tx] = StreamFlowGrid.tileOrCompute(engine, tcx, tcz);
+                tiles[tz * 3 + tx] = StreamFlowGrid.tileOrCompute(engine, tcx, tcz, generation);
             }
         }
         for (int j = 0; j < span; ++j) {
@@ -578,8 +580,14 @@ public final class StreamFlowGrid {
         return (s / 1.7 + 1.0) * 0.5 * 4.0;
     }
 
-    private static RawFlowTiles.Tile tileOrCompute(RiverEngine engine, int cx, int cz) {
-        RawFlowTiles.Tile tile = RawFlowTiles.get(cx, cz);
+    private static RawFlowTiles.Tile tileOrCompute(RiverEngine engine, int cx, int cz, long generation) {
+        RawFlowTiles.Tile tile;
+        synchronized (CACHE_GATE) {
+            if (generation != cacheGeneration || engine.isClosed()) {
+                throw new CancellationException("水流网格所属世界或依赖已失效");
+            }
+            tile = RawFlowTiles.get(cx, cz);
+        }
         if (tile != null) {
             return tile;
         }
@@ -605,7 +613,9 @@ public final class StreamFlowGrid {
             }
         }
         tile = new RawFlowTiles.Tile(dirX, dirZ, surfaceY);
-        RawFlowTiles.put(cx, cz, tile);
+        synchronized (CACHE_GATE) {
+            if (generation == cacheGeneration && !engine.isClosed()) RawFlowTiles.put(cx, cz, tile);
+        }
         return tile;
     }
 
@@ -627,17 +637,26 @@ public final class StreamFlowGrid {
         int c0z = minZ >> 4;
         int c1x = minX + size - 1 >> 4;
         int c1z = minZ + size - 1 >> 4;
-        for (int cx = c0x; cx <= c1x; ++cx) {
-            for (int cz = c0z; cz <= c1z; ++cz) {
-                CACHE.remove(StreamFlowGrid.key(cx, cz));
+        synchronized (CACHE_GATE) {
+            cacheGeneration++;
+            for (int cx = c0x; cx <= c1x; ++cx) {
+                for (int cz = c0z; cz <= c1z; ++cz) {
+                    long key = StreamFlowGrid.key(cx, cz);
+                    CACHE.remove(key);
+                    INCOMPLETE.remove(key);
+                }
             }
         }
     }
 
     public static void clear() {
         RTFFlowUnderlay.clearServer();
-        CACHE.clear();
-        ORDER.clear();
+        synchronized (CACHE_GATE) {
+            cacheGeneration++;
+            CACHE.clear();
+            ORDER.clear();
+            INCOMPLETE.clear();
+        }
     }
 
     static {
