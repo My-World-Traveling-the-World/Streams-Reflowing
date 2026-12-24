@@ -44,6 +44,13 @@ public final class FormEval {
     private int[] E;
     private int[] F;
     boolean f;
+    /** 求值器由线程独占，只保留最近单元的完整角点，不扩大稀疏查询的计算范围。 */
+    private CornerKey cachedCorners;
+    private final boolean reusableCorners;
+    private long cornerBuilds;
+
+    private record CornerKey(int cellX, int cellZ, int minY, int maxY,
+                             int cellHeight, int cellWidth, boolean pin, boolean floats) {}
 
     public FormEval(FieldForm fieldForm) {
         this.j = fieldForm;
@@ -70,7 +77,11 @@ public final class FormEval {
         this.z = new int[n];
         this.t = new double[n];
         this.u = new int[n];
+        // 外部回调可能读取可变状态，不能跨列复用它的结果。
+        this.reusableCorners = arrayList.stream().noneMatch(FieldForm.Extern.class::isInstance);
     }
+
+    long cornerBuilds() { return cornerBuilds; }
 
     private int a(FieldForm.Node node, List<FieldForm.Node> list) {
         Integer n = this.k.get(node);
@@ -332,15 +343,23 @@ public final class FormEval {
             int n14 = n12 * n6;
             double d4 = (double)(n - n13) / (double)n6;
             double d5 = (double)(n2 - n14) / (double)n6;
-            int[] nArray = new int[]{n13, n13 + n6, n13, n13 + n6};
-            int[] nArray2 = new int[]{n14, n14, n14 + n6, n14 + n6};
             if (this.w == null || this.w.length != n10 * 4 || this.w[0].length != n8 + 1) {
                 this.w = new double[n10 * 4][n8 + 1];
+                this.cachedCorners = null;
             }
             this.a(list);
             this.b();
             try {
-                this.a(list, this.w, nArray, nArray2, n3, n5, 0, n8);
+                var key = new CornerKey(n11, n12, n3, n4, n5, n6, this.d, this.f);
+                if (!this.reusableCorners || !key.equals(this.cachedCorners)) {
+                    // 先失效，部分计算抛错后下一次必须重建全部角点。
+                    this.cachedCorners = null;
+                    int[] nArray = new int[]{n13, n13 + n6, n13, n13 + n6};
+                    int[] nArray2 = new int[]{n14, n14, n14 + n6, n14 + n6};
+                    this.a(list, this.w, nArray, nArray2, n3, n5, 0, n8);
+                    this.cornerBuilds++;
+                    if (this.reusableCorners) this.cachedCorners = key;
+                }
                 this.d();
                 double d6 = this.a(list, this.w, n, n2, n3, n5, n8, d4, d5, d, 0.0);
                 this.c();

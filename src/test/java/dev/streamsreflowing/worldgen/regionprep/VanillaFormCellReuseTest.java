@@ -1,0 +1,82 @@
+package dev.streamsreflowing.worldgen.regionprep;
+
+import java.util.List;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
+import com.mojang.serialization.Lifecycle;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 实际宿主的完整密度树对照，覆盖地表扫描以及相邻列复用的全部插值节点。 */
+class VanillaFormCellReuseTest {
+    @Test void completeHostDensityTreeMatchesFreshEvaluationForEveryColumnAndSemanticMode() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var registries = VanillaRegistries.createLookup();
+        var access = new RegistryAccess.ImmutableRegistryAccess(List.of(
+                copy(registries, Registries.NOISE),
+                copy(registries, Registries.DENSITY_FUNCTION)));
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        var noise = settings.noiseSettings();
+        for (long seed : List.of(0L, 20261224L)) {
+            var state = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), seed);
+            // 数据生成器的 Holder 属于虚拟注册表，重绑到测试的真实注册表，保留同一个已播种噪声对象。
+            var density = state.router().finalDensity().mapAll(
+                    new net.minecraft.world.level.levelgen.DensityFunction.Visitor() {
+                        @Override public net.minecraft.world.level.levelgen.DensityFunction apply(
+                                net.minecraft.world.level.levelgen.DensityFunction function) { return function; }
+                        @Override public net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder visitNoise(
+                                net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder holder) {
+                            return new net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder(
+                                    access.registryOrThrow(Registries.NOISE).getHolderOrThrow(holder.noiseData().unwrapKey().orElseThrow()),
+                                    holder.noise());
+                        }
+                    });
+            var form = FieldFormBuilder.build(access, seed, settings.useLegacyRandomSource(),
+                    density, noise.minY(), noise.minY() + noise.height(), noise.getCellHeight());
+            var warm = new FormEval(form);
+            var cold = new FormEval(form);
+            int columns = 0;
+            long coldColumnBuilds = 0;
+            for (boolean pin : List.of(true, false)) for (boolean floats : List.of(false, true)) {
+                warm.d = pin; warm.f = floats;
+                cold.d = pin; cold.f = floats;
+                for (int z = -8; z < 0; z++) for (int x = -8; x < 0; x++) {
+                    // 强制冷评估跨单元，完整角点计算仍由原求值器执行。
+                    height(cold, x + 4096, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth());
+                    long before = cold.cornerBuilds();
+                    assertEquals(height(cold, x, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth()),
+                            height(warm, x, z, noise.minY(), noise.height(), noise.getCellHeight(), noise.getCellWidth()), 0);
+                    coldColumnBuilds += cold.cornerBuilds() - before;
+                    columns++;
+                }
+            }
+            assertEquals(512, cold.cornerBuilds());
+            assertEquals(columns, coldColumnBuilds);
+            assertEquals(64, warm.cornerBuilds());
+            System.out.printf("VANILLA_FORM_REUSE seed=%d columns=%d coldColumnCorners=%d warmCorners=%d invalidationProbes=%d%n",
+                    seed, columns, coldColumnBuilds, warm.cornerBuilds(), cold.cornerBuilds() - coldColumnBuilds);
+        }
+    }
+
+    private static double height(FormEval eval, int x, int z, int minY, int height, int cellHeight, int cellWidth) {
+        return eval.surfaceHeight(x, z, minY, minY + height, cellHeight, cellWidth, 0,
+                new double[height / cellHeight + 1]);
+    }
+
+    private static <T> Registry<T> copy(HolderLookup.Provider provider,
+            net.minecraft.resources.ResourceKey<? extends Registry<T>> key) {
+        HolderLookup.RegistryLookup<T> lookup = provider.lookupOrThrow(key);
+        var registry = new MappedRegistry<>(key, Lifecycle.stable());
+        lookup.listElements().forEach(holder -> registry.register(holder.key(), holder.value(), RegistrationInfo.BUILT_IN));
+        return registry.freeze();
+    }
+}

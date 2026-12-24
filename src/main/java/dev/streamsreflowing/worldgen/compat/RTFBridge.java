@@ -152,6 +152,7 @@ public final class RTFBridge {
         final Method l;
         final Method m;
         final Method n;
+        final RtfCellAccess cells;
 
         Surface() throws ReflectiveOperationException {
             Class<?> clazz = Class.forName("raccoonman.reterraforged.world.worldgen.RTFRandomState");
@@ -175,6 +176,7 @@ public final class RTFBridge {
             this.l = this.k.getMethod("reterraforged$getFlowField", new Class[0]);
             this.m = clazz7.getMethod("hasRivers", new Class[0]);
             this.n = clazz7.getMethod("getRawGrid", new Class[0]);
+            this.cells = new RtfCellAccess(this.e, this.g, this.h, this.i, this.j);
         }
     }
 
@@ -183,9 +185,8 @@ public final class RTFBridge {
         private final Object b;
         private final int c;
         private final ThreadLocal<Object> d;
-        private final Map<Long, Long> e = new ConcurrentHashMap<Long, Long>();
+        private final Map<Long, RtfCellAccess.Sample> e = new ConcurrentHashMap<>();
         private static final int f = 400000;
-        private final Map<Long, Float> g = new ConcurrentHashMap<Long, Float>();
 
         Handle(Surface surface, Object object, int n) {
             this.a = surface;
@@ -201,51 +202,24 @@ public final class RTFBridge {
             });
         }
 
-        private long a(int n, int n2) {
-            try {
-                Object object = this.d.get();
-                this.a.e.invoke(this.b, object, n, n2, false);
-                float f = this.a.g.getFloat(object) * (float)this.c;
-                boolean bl = this.a.h.get(object) == this.a.j;
-                long l = (long)Float.floatToIntBits(f) << 32 | (bl ? 1L : 0L);
-                if (bl) {
-                    this.g.put(ColumnKey.of(n, n2), Float.valueOf(this.a.i.getFloat(object) * (float)this.c));
-                }
-                if (this.e.size() >= 400000) {
-                    this.e.clear();
-                    this.g.clear();
-                }
-                this.e.put(ColumnKey.of(n, n2), l);
-                return l;
-            }
-            catch (ReflectiveOperationException reflectiveOperationException) {
-                throw new IllegalStateException("RTF bridge invocation failed", reflectiveOperationException);
-            }
-        }
-
-        private long b(int n, int n2) {
-            Long l = this.e.get(ColumnKey.of(n, n2));
-            return l != null ? l.longValue() : this.a(n, n2);
+        private RtfCellAccess.Sample sample(int x, int z) {
+            long key = ColumnKey.of(x, z);
+            var cached = e.get(key);
+            if (cached != null) return cached;
+            if (e.size() >= f) e.clear();
+            return e.computeIfAbsent(key, ignored -> a.cells.sample(b, d.get(), x, z, c));
         }
 
         public double height(int n, int n2) {
-            return Float.intBitsToFloat((int)(this.b(n, n2) >>> 32));
+            return sample(n, n2).height();
         }
 
         public boolean river(int n, int n2) {
-            return (this.b(n, n2) & 1L) != 0L;
+            return sample(n, n2).river();
         }
 
         public double riverSurface(int n, int n2) {
-            if ((this.b(n, n2) & 1L) == 0L) {
-                return Double.NaN;
-            }
-            Float f = this.g.get(ColumnKey.of(n, n2));
-            if (f == null) {
-                this.a(n, n2);
-                f = this.g.get(ColumnKey.of(n, n2));
-            }
-            return f != null ? (double)f.floatValue() : Double.NaN;
+            return sample(n, n2).riverSurface();
         }
     }
 }
