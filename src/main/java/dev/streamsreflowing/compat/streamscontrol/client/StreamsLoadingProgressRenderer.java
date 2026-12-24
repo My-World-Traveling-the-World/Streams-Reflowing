@@ -4,6 +4,7 @@ import dev.streamsreflowing.fabric.StreamsConfigFabric;
 import java.util.Locale;
 import dev.streamsreflowing.compat.streamscontrol.StreamsStartupProgress;
 import dev.streamsreflowing.compat.streamscontrol.LoadingCardLayout;
+import dev.streamsreflowing.compat.streamscontrol.RiverLoadingBand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -18,24 +19,12 @@ public final class StreamsLoadingProgressRenderer {
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
     private static final int TEXT_SECONDARY = 0xFFB7C0CC;
     private static final int TEXT_MUTED = 0xFF8D97A6;
-    private static final int THEME = 0xFF4CC2E8;          // cyan
-    private static final int THEME_DIM = 0xFF2A5A6E;      // unlit water
+    private static final int THEME = 0xFF4CC2E8;          // 青色
     private static final int STEP_DONE = 0xFF7FD07F;
-    // Opaque on purpose (same as the wall card): the vanilla loading screen draws its own centred
-    // percentage, and a translucent band let that box bleed through the river artwork - it read as
-    // a second, contradictory progress number.
+    // 使用不透明底色遮住原版居中百分比，避免卡片内同时透出两个进度数字。
     private static final int BAND_BG = 0xFF101622;
-    private static final int WATER_LIT = 0xFF7ADCF5;
-    private static final int WATER_DEEP = 0xFF3E9CC8;     // deeper water under the crest
     private static final int WATER_SPARK = 0xFFDFF7FF;
-    private static final int SAND_DIM = 0xFF2E2C24;       // bank sand (dim)
-    private static final int SAND_LIT = 0xFF6A6046;       // bank sand (lit)
-    private static final int BANK_DIM = 0xFF2A3428;       // 河岸（暗）
-    private static final int BANK_LIT = 0xFF4A5A3C;       // 河岸（亮）
-    private static final int REED_DIM = 0xFF2E3A2C;       // 芦苇（暗）
-    private static final int REED_LIT = 0xFF6A8A52;       // 芦苇（亮）
     private static final int WEED = 0xFF3E6A50;           // 水草
-    private static final int STONE = 0xFF5A5A54;          // 卵石
     private static final int RIPPLE = 0xFF9FE4F8;         // 涟漪
     private static final int FISH = 0xFFDFF7FF;           // 游鱼
     private static final int BIRD = 0xFFCFD8DC;           // 水鸟
@@ -75,7 +64,7 @@ public final class StreamsLoadingProgressRenderer {
         graphics.fill(left, top, left + 1, bottom, CARD_BORDER);
         graphics.fill(right - 1, top, right, bottom, CARD_BORDER);
 
-        // Title row: theme dot, title, overall percent.
+        // 标题行显示主题点、名称和总进度。
         drawDot(graphics, x + 3, y + 4, 3, THEME);
         Component title = Component.translatable("plaincraft.streams.loading_progress.title");
         graphics.drawString(font, title, x + 10, y, TEXT_PRIMARY, false);
@@ -111,146 +100,105 @@ public final class StreamsLoadingProgressRenderer {
         graphics.pose().popPose();
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // River band: a meandering river whose water lights left-to-right with the fraction, with a
-    // phase-animated wave so the water reads as flowing.
-    // ---------------------------------------------------------------------------------------------
+    // 弯曲河道按进度从左向右点亮，浪尖沿独立时钟移动。
+
+    private static RiverLoadingBand band;
 
     private static void drawBand(GuiGraphics graphics, int x, int y, int width, int height,
                                  StreamsStartupProgress.Snapshot snapshot) {
         graphics.fill(x, y, x + width, y + height, BAND_BG);
         int litWidth = Math.round(width * snapshot.percent() / 100.0F);
-        // Sandy banks with pebbles and reeds first so the water draws over their inner edge: dark
-        // in full, lit on the watered prefix.
-        drawBanks(graphics, x, y, width, height, 0, width, false);
-        drawBanks(graphics, x, y, width, height, 0, litWidth, true);
-        // Water weeds under the lit water, then the river itself.
+        if (band == null || !band.matches(width, height)) band = new RiverLoadingBand(width, height);
+        // 先画完整暗岸和已点亮的亮岸，后续水面覆盖岸边内沿。
+        RiverLoadingBand.Painter banks = (left, top, right, bottom, color) ->
+                graphics.fill(x + left, y + top, x + right, y + bottom, color);
+        band.drawBanks(width, false, banks);
+        band.drawBanks(litWidth, true, banks);
+        // 水草先于水面绘制，沿用原有遮挡顺序。
         long clock = snapshot.elapsedMillis();
         drawWeeds(graphics, x, y, width, height, 0, litWidth, clock);
-        // Dim river in full, then the lit prefix in bright water with a deeper body.
-        drawRiver(graphics, x, y, width, height, 0, width, THEME_DIM, false, false, clock);
-        drawRiver(graphics, x, y, width, height, 0, litWidth, WATER_LIT, true, true, clock);
-        // Ripples, fish and a water bird ride the lit water only.
+        // 先画完整暗水面，再覆盖进度范围内的亮水面。
+        drawRiver(graphics, x, y, width, height, width, false, clock);
+        drawRiver(graphics, x, y, width, height, litWidth, true, clock);
+        // 涟漪、游鱼和水鸟随已点亮河段运动。
         drawRipples(graphics, x, y, width, height, 0, litWidth, clock);
         drawFish(graphics, x, y, width, height, 0, litWidth, clock);
         drawBird(graphics, x, y, width, height, litWidth, clock);
     }
 
-    /**
-     * Draws the river over the x-range [{@code from}, {@code to}] of the band. The river is a
-     * meandering water body with a deeper core and a lighter crest; the wave phase animates from
-     * the wall-clock so the lit water appears to flow.
-     */
+    /** 静态水面按同高列合批，浪尖沿原有时钟移动。 */
     private static void drawRiver(GuiGraphics graphics, int x, int y, int width, int height,
-                                  int from, int to, int color, boolean animate, boolean depth, long clock) {
-        if (to <= from) return;
-        long phase = animate ? clock / 160L : 0L;
-        int deep = depth ? WATER_DEEP : color;
-        for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
-            int centre = y + height / 2 + riverBend(i, width);
-            // Water body: a bright top layer with a deeper core beneath it.
-            graphics.fill(x + i, centre - 4, x + i + 1, centre - 1, color);
-            graphics.fill(x + i, centre - 1, x + i + 1, centre + 4, deep);
-            // Wave crest: a lighter pixel riding the water, drifting with the phase.
-            if (animate && (((i + (int) (phase % 6L)) % 6) == 0)) {
-                graphics.fill(x + i, centre - 6, x + i + 1, centre - 4, WATER_SPARK);
-            }
+                                  int to, boolean lit, long clock) {
+        band.drawWater(Math.min(width, to), lit, (left, top, right, bottom, waterColor) ->
+                graphics.fill(x + left, y + top, x + right, y + bottom, waterColor));
+        if (!lit) return;
+        long phase = clock / 160L;
+        for (int i = 0; i < Math.min(width, to); i++) {
+            if (((i + (int) (phase % 6L)) % 6) != 0) continue;
+            int center = y + height / 2 + band.bend(i);
+            graphics.fill(x + i, center - 6, x + i + 1, center - 4, WATER_SPARK);
         }
     }
 
-    /** The two sandy banks hugging the river's meander, with pebbles and reeds at the waterline.
-     *  Dark on the dry prefix, lit where the water has reached. */
-    private static void drawBanks(GuiGraphics graphics, int x, int y, int width, int height,
-                                  int from, int to, boolean lit) {
-        if (to <= from) return;
-        int sand = lit ? SAND_LIT : SAND_DIM;
-        int bank = lit ? BANK_LIT : BANK_DIM;
-        int reed = lit ? REED_LIT : REED_DIM;
-        for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
-            int centre = y + height / 2 + riverBend(i, width);
-            // Sand strips just outside the water, then a grass line beyond them.
-            graphics.fill(x + i, centre - 7, x + i + 1, centre - 4, sand);
-            graphics.fill(x + i, centre + 4, x + i + 1, centre + 7, sand);
-            graphics.fill(x + i, centre - 10, x + i + 1, centre - 7, bank);
-            graphics.fill(x + i, centre + 7, x + i + 1, centre + 10, bank);
-            // Pebbles on the sand.
-            if ((i % 13) == 3) {
-                graphics.fill(x + i, centre - 7, x + i + 3, centre - 4, STONE);
-            }
-            if ((i % 19) == 9) {
-                graphics.fill(x + i, centre + 4, x + i + 3, centre + 7, STONE);
-            }
-            // Reeds: sparse tufts above the top bank and below the bottom bank.
-            if ((i % 11) == 0) {
-                int h = (3 + (i % 4));
-                graphics.fill(x + i, centre - 10 - h, x + i + 1, centre - 10, reed);
-            }
-            if ((i % 17) == 6) {
-                int h = (3 + (i % 3));
-                graphics.fill(x + i, centre + 10, x + i + 1, centre + 10 + h, reed);
-            }
-        }
-    }
-
-    /** Water weeds swaying under the lit water, drawn before the water so they show through. */
+    /** 水草随时钟摆动，在水面之前绘制。 */
     private static void drawWeeds(GuiGraphics graphics, int x, int y, int width, int height,
                                   int from, int to, long clock) {
         if (to <= from) return;
         long phase = clock / 400L;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
             if ((i % 15) == 5) {
-                int centre = y + height / 2 + riverBend(i, width);
+                int centre = y + height / 2 + band.bend(i);
                 int sway = (int) (phase % 3L) - 1;
-                // A short weed stalk leaning with the phase, rising from the river bed.
+                // 短草茎从河床向上延伸，并随时钟左右摆动。
                 graphics.fill(x + i + sway, centre + 1, x + i + sway + 2, centre + 5, WEED);
                 graphics.fill(x + i, centre + 4, x + i + 1, centre + 7, WEED);
             }
         }
     }
 
-    /** Expanding ripple rings on the lit water, drifting downstream with the phase. */
+    /** 点亮水面上的涟漪随时钟扩张并向下游移动。 */
     private static void drawRipples(GuiGraphics graphics, int x, int y, int width, int height,
                                     int from, int to, long clock) {
         if (to <= from) return;
         long phase = clock / 240L;
         for (int i = Math.max(0, from); i < Math.min(width, to); i++) {
-            // A ripple centre every so often; the ring grows and fades with the phase.
+            // 按间隔安排涟漪中心，再按时钟改变半径。
             if (((i + (int) (phase % 9L)) % 27) == 0) {
-                int centre = y + height / 2 + riverBend(i, width);
+                int centre = y + height / 2 + band.bend(i);
                 int r = (2 + (int) (phase % 4L));
-                // A broken ring: top and bottom arcs only, so it reads as a water ring.
+                // 只绘制上下两段弧线，保留水波的开口轮廓。
                 graphics.fill(x + i - r, centre - r - 2, x + i + r + 1, centre - r, RIPPLE);
                 graphics.fill(x + i - r, centre + r + 2, x + i + r + 1, centre + r + 4, RIPPLE);
             }
         }
     }
 
-    /** Small fish gliding along the lit water, their tail flick alternating with the phase. */
+    /** 游鱼沿点亮河段移动，鱼尾按时钟交替摆动。 */
     private static void drawFish(GuiGraphics graphics, int x, int y, int width, int height,
                                  int from, int to, long clock) {
         if (to <= from) return;
         long phase = clock / 320L;
-        // A couple of fish at fixed offsets along the river, drifting slowly downstream.
+        // 鱼群按固定间隔排列，并缓慢向下游移动。
         for (int base = 20; base < Math.min(width, to); base += 60) {
             int i = base + (int) (phase % 12L);
             if (i < from || i >= Math.min(width, to)) continue;
-            int centre = y + height / 2 + riverBend(i, width);
-            // Body: three pixels; tail flicks up or down with the phase.
+            int centre = y + height / 2 + band.bend(i);
+            // 鱼身宽三像素，鱼尾按时钟上下摆动。
             graphics.fill(x + i, centre - 1, x + i + 3, centre + 1, FISH);
             boolean tailUp = (phase % 2L) == 0L;
             graphics.fill(x + i - 2, centre + (tailUp ? -2 : 1), x + i, centre + (tailUp ? 0 : 3), FISH);
         }
     }
 
-    /** A water bird flying across the band above the river, wings flapping with the phase. */
+    /** 水鸟飞过河道上方，翅膀按时钟扇动。 */
     private static void drawBird(GuiGraphics graphics, int x, int y, int width, int height,
                                  int litWidth, long clock) {
         if (litWidth <= 0) return;
         long phase = clock / 500L;
-        // The bird glides slowly across the whole band, above the water.
+        // 水鸟在河道上方缓慢横穿整条图带。
         int i = (int) ((phase * 2L) % Math.max(1, width));
         int by = y + 10 + (int) (4 * Math.sin(phase % 6L));
-        // Body and two wings that flap up/down.
+        // 绘制鸟身及交替上下扇动的双翼。
         graphics.fill(x + i, by, x + i + 5, by + 2, BIRD);
         boolean wingsUp = (phase % 2L) == 0L;
         if (wingsUp) {
@@ -262,15 +210,7 @@ public final class StreamsLoadingProgressRenderer {
         }
     }
 
-    private static int riverBend(int i, int width) {
-        double t = i / (double) Math.max(1, width);
-        return (int) Math.round(9 * Math.sin(t * Math.PI * 2.0) + 4 * Math.sin(t * Math.PI * 5.0));
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Stepper: the river prewarm is a single stage, so one node - pulsing while active, checked
-    // when the plates finish.
-    // ---------------------------------------------------------------------------------------------
+    // 河流预热使用单个节点，进行时脉动，所有板块完成后打勾。
 
     private static void drawStepper(GuiGraphics graphics, int x, int y, int width,
                                     StreamsStartupProgress.Snapshot snapshot) {
@@ -288,12 +228,10 @@ public final class StreamsLoadingProgressRenderer {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Text + small drawing helpers.
-    // ---------------------------------------------------------------------------------------------
+    // 文本和基础绘图。
 
     private static Component etaLine(StreamsStartupProgress.Snapshot snapshot) {
-        // Elapsed only: an early-stage remaining estimate is unreliable and reads as a hang.
+        // 显示实际已用时间，避免初期不稳定的剩余估计造成误解。
         return Component.translatable("plaincraft.streams.loading_progress.elapsed_only",
                 formatDuration(snapshot.elapsedMillis()));
     }

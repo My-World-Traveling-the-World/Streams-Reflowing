@@ -103,6 +103,42 @@ class CachingTerrainSamplerTest {
         assertEquals(0, sampler.hits());
     }
 
+    @Test void declaredAliasesShareOnlyTheProvenQueries() {
+        for (var sharing : TerrainSampler.HeightQuerySharing.values()) {
+            var calls = new AtomicInteger();
+            var sampler = new CachingTerrainSampler(new TerrainSampler() {
+                @Override public double height(int x, int z) { calls.incrementAndGet(); return 70; }
+                @Override public HeightQuerySharing heightQuerySharing() { return sharing; }
+            }, 8);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                assertEquals(70, sampler.height(-7, 91));
+                assertEquals(70, sampler.groundHeight(-7, 91));
+                assertEquals(70, sampler.groundHeightExact(-7, 91));
+                assertEquals(70, sampler.surfaceHeight(-7, 91));
+            }
+            int expected = sharing == TerrainSampler.HeightQuerySharing.SEPARATE ? 4
+                    : sharing == TerrainSampler.HeightQuerySharing.ALL_GROUND ? 2 : 3;
+            assertEquals(expected, calls.get(), sharing.name());
+            assertEquals(expected, sampler.stats().computations());
+            assertEquals(8 - expected, sampler.hits());
+        }
+    }
+
+    @Test void productionGradePoliciesDeclareOnlyTheirActualCommonSource() {
+        assertEquals(TerrainSampler.HeightQuerySharing.GROUND_EXACT,
+                TerrainSampler.HeightQuerySharing.forGradePolicy(0, false));
+        assertEquals(TerrainSampler.HeightQuerySharing.SEPARATE,
+                TerrainSampler.HeightQuerySharing.forGradePolicy(1, false));
+        assertEquals(TerrainSampler.HeightQuerySharing.HEIGHT_GROUND,
+                TerrainSampler.HeightQuerySharing.forGradePolicy(2, false));
+        assertEquals(TerrainSampler.HeightQuerySharing.HEIGHT_EXACT,
+                TerrainSampler.HeightQuerySharing.forGradePolicy(1, true));
+        for (int policy : new int[]{0, 2}) {
+            assertEquals(TerrainSampler.HeightQuerySharing.ALL_GROUND,
+                    TerrainSampler.HeightQuerySharing.forGradePolicy(policy, true));
+        }
+    }
+
     private static void await(CountDownLatch release) {
         try {
             if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("测试未释放采样线程");

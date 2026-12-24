@@ -29,6 +29,21 @@ public interface TerrainSampler {
 
     public double height(int var1, int var2);
 
+    /** 由实现显式声明等价查询；默认分表，地表水面查询始终独立。 */
+    default HeightQuerySharing heightQuerySharing() {
+        return HeightQuerySharing.SEPARATE;
+    }
+
+    enum HeightQuerySharing {
+        SEPARATE, GROUND_EXACT, HEIGHT_GROUND, HEIGHT_EXACT, ALL_GROUND;
+
+        /** 只有普通高度与精确地面实际使用同一采样对象时，调用方才能传入 true。 */
+        public static HeightQuerySharing forGradePolicy(int policy, boolean sameHeightAndExact) {
+            if (sameHeightAndExact) return policy == 1 ? HEIGHT_EXACT : ALL_GROUND;
+            return policy == 0 ? GROUND_EXACT : policy == 2 ? HEIGHT_GROUND : SEPARATE;
+        }
+    }
+
     default public double surfaceHeight(int n, int n2) {
         return this.height(n, n2);
     }

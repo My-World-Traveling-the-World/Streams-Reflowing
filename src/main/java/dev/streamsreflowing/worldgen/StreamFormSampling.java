@@ -152,120 +152,35 @@ final class StreamFormSampling {
         Constants.LOG.info("[SR-AUDIT] {} land columns in {}s ({} ocean skipped): {} outside the window (+{}/-{}), highest {}, lowest {} | exact {}, 1-3 {}, 4-6 {}, 7+ {}{}", n6, String.format(Locale.ROOT, "%.1f", (double)(System.nanoTime() - l) / 1.0E9), n2, n5, 3.0, 6.0, d, d2, nArray[0], nArray[1], nArray[2], nArray[3], n5 == 0 ? "" : stringBuilder);
     }
 
-    private static boolean a(TerrainSampler terrainSampler, TerrainSampler terrainSampler2, DensityFunction densityFunction, RiverFlowField.BiomeClass biomeClass) {
-        boolean bl;
-        FormSampler formSampler;
-        FormSampler formSampler2;
-        FormSampler formSampler3 = formSampler2 = terrainSampler2 instanceof FormSampler ? (formSampler = (FormSampler)terrainSampler2) : null;
-        if (formSampler2 != null) {
-            formSampler2.setAquiferHandBack(false);
+    /** 含水层回退只重测候选，宿主故障和有效陆地不足无法靠候选开关修复。 */
+    private static boolean a(TerrainSampler reference, TerrainSampler candidate,
+            DensityFunction density, RiverFlowField.BiomeClass biomes) {
+        FormSampler form = candidate instanceof FormSampler value ? value : null;
+        if (form != null) form.setAquiferHandBack(false);
+        var calibration = new GradeSamplerCalibration(reference, biomes);
+        var verdict = calibration.judge(candidate);
+        reportVerdict(verdict, false);
+        if (!verdict.accepted() && verdict.canRetryAquifer() && form != null) {
+            form.setAquiferHandBack(true);
+            verdict = calibration.judge(candidate);
+            reportVerdict(verdict, true);
+            if (!verdict.accepted()) form.setAquiferHandBack(false);
         }
-        if (!(bl = StreamFormSampling.a(terrainSampler, terrainSampler2, densityFunction, formSampler2 != null, biomeClass)) && formSampler2 != null) {
-            Constants.LOG.info("[SR-PREP] arming the aquifer hand-back and re-judging");
-            formSampler2.setAquiferHandBack(true);
-            bl = StreamFormSampling.a(terrainSampler, terrainSampler2, densityFunction, false, biomeClass);
-            if (!bl) {
-                formSampler2.setAquiferHandBack(false);
-            }
+        if (verdict.reason() == GradeSamplerCalibration.Reason.INACCURATE
+                && Boolean.getBoolean("streamsreflowing.prepdiag")) {
+            a(candidate, density, verdict.worstX(), verdict.worstZ(),
+                    verdict.candidateHeight(), verdict.referenceHeight());
         }
-        return bl;
+        return verdict.accepted();
     }
 
-    private static boolean a(TerrainSampler terrainSampler, TerrainSampler terrainSampler2, DensityFunction densityFunction, boolean bl, RiverFlowField.BiomeClass biomeClass) {
-        double d;
-        int n;
-        int n2 = 0;
-        double d2 = 0.0;
-        double d3 = 0.0;
-        int n3 = 0;
-        int n4 = 0;
-        double d4 = 0.0;
-        double d5 = 0.0;
-        double d6 = 0.0;
-        int n5 = 0;
-        int n6 = 0;
-        long l = 0L;
-        long l2 = 0L;
-        StringBuilder stringBuilder = new StringBuilder();
-        try {
-            for (n = 0; n < 2; ++n) {
-                int n7 = n == 0 ? 211 : 512;
-                for (int i = -7; i <= 7; ++i) {
-                    for (int j = -7; j <= 7; ++j) {
-                        double d7;
-                        int n8 = i * n7;
-                        int n9 = j * n7;
-                        if (biomeClass != null && biomeClass.classify(n8, n9) == 2) {
-                            ++n2;
-                            continue;
-                        }
-                        long l3 = System.nanoTime();
-                        double d8 = terrainSampler2.height(n8, n9);
-                        long l4 = System.nanoTime();
-                        double d9 = terrainSampler.height(n8, n9);
-                        long l5 = System.nanoTime();
-                        if (n == 1) {
-                            l += l4 - l3;
-                            l2 += l5 - l4;
-                        }
-                        if (!Double.isFinite(d7 = d8 - d9)) {
-                            return false;
-                        }
-                        ++n6;
-                        d2 = Math.max(d2, d7);
-                        d3 = Math.min(d3, d7);
-                        if (!HeightAccuracy.inWindow(d7)) {
-                            ++n5;
-                            if (stringBuilder.length() < 900) {
-                                stringBuilder.append(String.format(Locale.ROOT, "%n    (%d,%d) ours=%.1f vanilla=%.1f d=%.1f", n8, n9, d8, d9, d7));
-                            }
-                        }
-                        if (!(Math.abs(d7) > d6)) continue;
-                        d6 = Math.abs(d7);
-                        n3 = n8;
-                        n4 = n9;
-                        d4 = d8;
-                        d5 = d9;
-                    }
-                }
-            }
-        }
-        catch (RuntimeException runtimeException) {
-            return false;
-        }
-        if (n6 < 120) {
-            Constants.LOG.info("[SR-PREP] only {} land columns in {} sampled ({} ocean, answered by the fast path) -- too few to judge on, staying on host terrain", n6, n6 + n2, n2);
-            return false;
-        }
-        if (Boolean.getBoolean("streamsreflowing.prepdiag") && n2 > 0) {
-            Constants.LOG.info("[SR-PREP] judged {} land columns; {} ocean columns skipped (the fast path answers those before this sampler is asked)", (Object)n6, (Object)n2);
-        }
-        int n10 = n = n5 == 0 ? 1 : 0;
-        if (n == 0 && bl) {
-            return false;
-        }
-        if (n == 0 && Boolean.getBoolean("streamsreflowing.prepdiag")) {
-            Constants.LOG.info("[SR-PREP] IR grades REFUSED: {}; worst at ({},{}) ours={} vanilla={}", HeightAccuracy.describe(n5, n6, d2, d3), n3, n4, d4, d5);
-            Constants.LOG.info("[SR-PREP] offending columns:{}", (Object)stringBuilder);
-            StreamFormSampling.a(terrainSampler2, densityFunction, n3, n4, d4, d5);
-        }
-        if (n == 0) {
-            return false;
-        }
-        double d10 = d = l > 0L ? (double)l2 / (double)l : 0.0;
-        if (Boolean.getBoolean("streamsreflowing.prepdiag")) {
-            long l6 = FormSampler.handedBack.sum();
-            long l7 = FormSampler.keptIr.sum();
-            Constants.LOG.info("[SR-PREP] aquifer hand-back {} of {} sampled columns ({}%)", l6, l6 + l7, String.format(Locale.ROOT, "%.1f", l6 + l7 == 0L ? 0.0 : 100.0 * (double)l6 / (double)(l6 + l7)));
-        }
-        if (d < 1.1) {
-            Constants.LOG.info("[SR-PREP] grade sampling: host terrain is already fast here ({}x), staying on it", (Object)String.format(Locale.ROOT, "%.2f", d));
-            return false;
-        }
-        if (Boolean.getBoolean("streamsreflowing.prepdiag")) {
-            Constants.LOG.info("[SR-PREP] grade speed: {}x over host terrain on the timed lattice", (Object)String.format(Locale.ROOT, "%.2f", d));
-        }
-        return true;
+    private static void reportVerdict(GradeSamplerCalibration.Verdict verdict, boolean aquifer) {
+        Constants.LOG.info("[SR-GRADE-CALIBRATION] 河流坡度采样校准 reason={} aquifer={} land={} ocean={} "
+                        + "outsideWindow={} above={} below={} candidateMs={} referenceMs={} speedup={}",
+                verdict.reason(), aquifer, verdict.land(), verdict.ocean(), verdict.outsideWindow(),
+                verdict.above(), verdict.below(), verdict.candidateNanos() / 1_000_000.0,
+                verdict.referenceNanos() / 1_000_000.0,
+                String.format(Locale.ROOT, "%.2f", verdict.speedup()));
     }
 
     private static void a(TerrainSampler terrainSampler, DensityFunction densityFunction, int n, int n2, double d, double d2) {

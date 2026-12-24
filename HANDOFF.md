@@ -1,5 +1,17 @@
 # 河流开发指南与交接
 
+## 2026-12-24 校准、跨表与绘制交接
+
+本批基于 `6de5e3fd`，实现、最终验证和启用包部署见[第三批交付](../roadweaver-next/docs/maintenance/2026-12-24-calibration-validation-prefetch-delivery.md)。SR-PERF-01/02 和 W49 河流静态绘制的离线实现已完成，SR-PERF-03/04 保留 CPU 批采与可选 RTF 原型。
+
+校准通过 `GradeSamplerCalibration` 返回明确拒因，同轮重试只复用已经取得的参考证据，测速仍使用首次真实宿主成本。候选在 aquifer 开关后重新采样，保持原精度与速度条件。`TerrainSampler.HeightQuerySharing` 默认独立，由生产匿名采样器根据 gradePolicy、RTF 和真实对象同源关系显式选择共享，surfaceHeight 独立。
+
+`SR-PLATE-PHASES` 每板输出一次互不重叠的阶段墙钟，原并行工作计数另行保留。`RiverLoadingBand` 缓存最终静态像素并合并同高水面；波纹、游鱼及其它时钟动画沿用原顺序。专项绘制次数下降只代表对应图层，整轮倍数需 R7 实测。
+
+玩家配置不变，隔离服保持暂停，河流完成 → 长城完整落盘及保护发布 → 道路继续严格串行。
+
+本批最终 `147/147`、36 份 XML，失败/错误/跳过均为 `0`，`test remapJar planContractJar` 通过。正式包 `3381163` 字节、SHA-256 `B91D10527D279C383CFFB4D960CABD7AFB6386BF0C0B688BCBB885F4B416DB75`，`10:18:55` 已部署启用位置，其他 521 份文件核对一致。
+
 
 ## 2026-12-24 预取许可与列缓存并发复用交接
 

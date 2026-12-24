@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
 
-/** 按查询语义分别缓存列高；同一列的并发缺样由一个调用者计算，其余调用者共享结果。 */
+/** 按查询语义缓存列高；显式等价的接口共享结果和在途计算，其余接口独立。 */
 public final class CachingTerrainSampler implements TerrainSampler {
     private final TerrainSampler delegate;
     private final ColumnCache heights;
@@ -31,14 +31,21 @@ public final class CachingTerrainSampler implements TerrainSampler {
         heights = new ColumnCache(capacity, uncachedHeight, delegate::height);
         // 地表查询沿用原有契约，允许缓存其他查询不保留的海洋哨兵。
         surfaces = new ColumnCache(capacity, Double.NaN, delegate::surfaceHeight);
-        grounds = new ColumnCache(capacity, uncachedHeight, delegate::groundHeight);
-        exactGrounds = new ColumnCache(capacity, uncachedHeight, delegate::groundHeightExact);
+        var sharing = delegate.heightQuerySharing();
+        grounds = sharing == HeightQuerySharing.HEIGHT_GROUND || sharing == HeightQuerySharing.ALL_GROUND
+                ? heights : new ColumnCache(capacity, uncachedHeight, delegate::groundHeight);
+        exactGrounds = switch (sharing) {
+            case HEIGHT_EXACT, ALL_GROUND -> heights;
+            case GROUND_EXACT -> grounds;
+            default -> new ColumnCache(capacity, uncachedHeight, delegate::groundHeightExact);
+        };
     }
 
     @Override public double height(int x, int z) { return heights.get(x, z); }
     @Override public double surfaceHeight(int x, int z) { return surfaces.get(x, z); }
     @Override public double groundHeight(int x, int z) { return grounds.get(x, z); }
     @Override public double groundHeightExact(int x, int z) { return exactGrounds.get(x, z); }
+    @Override public HeightQuerySharing heightQuerySharing() { return delegate.heightQuerySharing(); }
     @Override public int waterBiomeClass(int x, int z) { return delegate.waterBiomeClass(x, z); }
     @Override public int waterBiomeClassAt(int x, int y, int z) { return delegate.waterBiomeClassAt(x, y, z); }
     @Override public double riverSurface(int x, int z) { return delegate.riverSurface(x, z); }
@@ -59,7 +66,7 @@ public final class CachingTerrainSampler implements TerrainSampler {
         return total > 0L ? (int) (cached * 100L / total) : 0;
     }
 
-    /** 四张表只汇总诊断，各自的值和在途认领始终独立。 */
+    /** 按实际缓存槽汇总命中、计算和等待，等价查询也只计一次底层计算。 */
     public Stats stats() {
         return new Stats(hits(), misses(), computations.sum(), sharedWaits.sum(),
                 computeNanos.sum(), waitNanos.sum());

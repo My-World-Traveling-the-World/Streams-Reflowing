@@ -682,13 +682,14 @@ final class StreamTerrainCalibration {
         double[] dArray = new double[5];
         try {
             Climate.TargetPoint targetPoint = sampler.sample(QuartPos.fromBlock(n), 0, QuartPos.fromBlock(n2));
-            String[] stringArray = new String[]{"continentalness", "erosion", "weirdness", "temperature", "humidity"};
-            for (int i = 0; i < stringArray.length; ++i) {
-                Object object = targetPoint.getClass().getMethod(stringArray[i], new Class[0]).invoke((Object)targetPoint, new Object[0]);
-                dArray[i] = ((Number)object).doubleValue() / 10000.0;
-            }
+            // 当前游戏版本提供稳定的记录访问器，诊断采样也无需逐字段查找和反射调用。
+            dArray[0] = targetPoint.continentalness() / 10000.0;
+            dArray[1] = targetPoint.erosion() / 10000.0;
+            dArray[2] = targetPoint.weirdness() / 10000.0;
+            dArray[3] = targetPoint.temperature() / 10000.0;
+            dArray[4] = targetPoint.humidity() / 10000.0;
         }
-        catch (ReflectiveOperationException | RuntimeException exception) {
+        catch (RuntimeException exception) {
             Arrays.fill(dArray, Double.NaN);
         }
         return dArray;

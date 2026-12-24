@@ -344,6 +344,12 @@ public final class StreamsWorldgen {
                 }
 
                 @Override
+                public HeightQuerySharing heightQuerySharing() {
+                    // RTF 高度、分段修正和海面高度各有独立语义；只合并已知同源的分支。
+                    return HeightQuerySharing.forGradePolicy(this.j, handle == null && this.i == this.m);
+                }
+
+                @Override
                 public boolean bakedCalibration() {
                     return this.n;
                 }
