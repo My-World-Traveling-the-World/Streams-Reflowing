@@ -33,16 +33,19 @@ public abstract class StreamsSamplerConcurrencyMixin {
     }
 
     private static void plaincraft$applyDesiredSamplerLimit() {
-        int desiredThreads = StreamsSamplerModeController.threadPoolThreadLimit();
-        if (e.getCorePoolSize() == desiredThreads && e.getMaximumPoolSize() == desiredThreads) return;
-        if (desiredThreads >= e.getMaximumPoolSize()) {
-            e.setMaximumPoolSize(desiredThreads);
-            e.setCorePoolSize(desiredThreads);
-        } else {
-            e.setCorePoolSize(desiredThreads);
-            e.setMaximumPoolSize(desiredThreads);
+        // 与基础调节入口共用执行器锁，读取目标和更新容量均处于同一次调节内。
+        synchronized (e) {
+            int desiredThreads = StreamsSamplerModeController.threadPoolThreadLimit();
+            if (e.getCorePoolSize() == desiredThreads && e.getMaximumPoolSize() == desiredThreads) return;
+            if (desiredThreads >= e.getMaximumPoolSize()) {
+                e.setMaximumPoolSize(desiredThreads);
+                e.setCorePoolSize(desiredThreads);
+            } else {
+                e.setCorePoolSize(desiredThreads);
+                e.setMaximumPoolSize(desiredThreads);
+            }
+            // LowResGrid 的线程工厂为新建和补建线程统一设置最低优先级，池调整只负责容量。
+            e.prestartAllCoreThreads();
         }
-        // LowResGrid 的线程工厂为新建和补建线程统一设置最低优先级，池调整只负责容量。
-        e.prestartAllCoreThreads();
     }
 }

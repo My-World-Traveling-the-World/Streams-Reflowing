@@ -1,5 +1,11 @@
 # 河流开发指南与交接
 
+## 2026-12-25 第十四批线程池交接
+
+本批基线 `4d8afc3f`。基础入口和生产 Mixin 在执行器自身监视器内读取并调节 core/max，防止并发调节在已提高 core 后写入较小 max。目标读取与预启动属于同一次生产调节，线程工厂和最低优先级沿用现行实现。
+
+真实升降容交错在基线抛出 `IllegalArgumentException`，修复后相关 5 项全部通过。SR-AUD-01/06/08 继续保留余项，最终全量、构件和部署见[第十四批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-fourteenth-fixes.md)。玩家 `maxRiverPlanY=1` 与 GPU 参数保留。河流 → 长城全部启动计划持久化且完整保护发布 → 道路严格串行，隔离服保持暂停。
+
 ## 2026-12-25 第十三批联合交接
 
 本批以 `29707a7` 的原有源码重新执行现有全量回归和正式构建，`210/210`、52 份 XML 的失败、错误和跳过均为零。联合推进长城缓存保存的有序归并，最终回归、构件及启用包核对见[第十三批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-thirteenth-fixes.md)。

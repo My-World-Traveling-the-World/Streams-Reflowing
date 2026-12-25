@@ -110,15 +110,18 @@ public final class LowResGrid {
     }
 
     private static void a(int n) {
-        if (e.getCorePoolSize() == n && e.getMaximumPoolSize() == n) {
-            return;
-        }
-        if (n >= e.getMaximumPoolSize()) {
-            e.setMaximumPoolSize(n);
-            e.setCorePoolSize(n);
-        } else {
-            e.setCorePoolSize(n);
-            e.setMaximumPoolSize(n);
+        // 多个建板者和运行期调节共用线程池，core/max 必须作为一组更新。
+        synchronized (e) {
+            if (e.getCorePoolSize() == n && e.getMaximumPoolSize() == n) {
+                return;
+            }
+            if (n >= e.getMaximumPoolSize()) {
+                e.setMaximumPoolSize(n);
+                e.setCorePoolSize(n);
+            } else {
+                e.setCorePoolSize(n);
+                e.setMaximumPoolSize(n);
+            }
         }
     }
 
