@@ -1,5 +1,9 @@
 # 待办任务（TASKS）
 
+## 2026-12-25 第十八批联合验证
+
+本批三项均已按各自范围结案。河流全量 225/225、计划契约与正式构件核对通过，构件摘要与当前启用包相同。两个有变化的道路、长城包已替换，其余客户端文件核对通过。逐项状态见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，联合结果见[第十八批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-eighteenth-fixes.md)。河流、长城、道路严格串行，玩家高度和 GPU 参数保留，隔离服保持暂停。
+
 ## 2026-12-25 第十七批联合离线验证
 
 本批五项已分别结案，河流全量 225/225、正式构建及计划契约通过。河流构件与客户端摘要相同，本次实际替换道路及长城两个启用包。逐项范围见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，完整结果见[第十七批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventeenth-fixes.md)。河流完成 → 长城全部启动计划持久化且保护发布 → 道路严格串行，玩家高度及 GPU 参数保留，隔离服保持暂停。

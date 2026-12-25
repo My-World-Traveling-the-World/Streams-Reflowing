@@ -1,5 +1,9 @@
 # 河流开发指南与交接
 
+## 2026-12-25 第十八批联合交付
+
+道路结构碰撞形状和长城小缓存读取已优化，大型缓存按百万列及四并发压力核对结案。河流全量 225/225、正式包及计划契约构建通过，构件与客户端摘要相同。本批替换道路与长城两个有变化的启用包，其他 522 个文件核对通过，见[第十八批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-eighteenth-fixes.md)及[逐项清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。玩家高度和 GPU 参数保留，运行期三阶段严格串行，隔离服保持暂停。
+
 ## 2026-12-25 第十七批联合交付
 
 本批优化道路施工缓存和结构占地、长城缓存分块读取，村口复用核对后结案。河流完成全量 225/225、正式包及计划契约构建，构件摘要与客户端相同。本批实际替换两个有变化的道路及长城启用包，见[第十七批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventeenth-fixes.md)及[逐项清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。玩家高度及 GPU 参数保留，运行期三阶段严格串行，隔离服保持暂停。
