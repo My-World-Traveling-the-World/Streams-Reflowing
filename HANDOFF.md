@@ -1,5 +1,11 @@
 # 河流开发指南与交接
 
+## 2026-12-25 第十六批湿度缓存交接
+
+`NetworkTracer` 湿度格键复用 `ColumnKey.of`，避免同一 z 行在低位寻址的列缓存中形成连续探测簇。新增四项回归全部通过，同一行 129 格成功查找探测由 8385 降至 145。完整建图的八组输入共 8352 段及 5 湖结果一致，总探测由 952596 降至 158705。高度、采样次序与浮点处理沿用当前逻辑。
+
+本轮中断回退假设已撤回，生产 base 入口在地形读取前检查中断。正式全量、部署及同步状态见[逐项清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，证据与边界见[第十六批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-sixteenth-fixes.md)。玩家配置保留，三阶段严格串行，隔离服保持暂停。
+
 ## 2026-12-25 任务状态更正交接
 
 SR-AUD-01/06/08 的既有具体修复按对应交付结案。消费者证明、生命周期审查和精度调整属于优化或审查候选，实际后端与完整预热继续列 R7。历史“11 组余项”不再作为当前待修缺陷数量，详见[任务状态更正](../roadweaver-next/docs/maintenance/2026-12-25-task-status-correction.md)。本次仅调整文档，三阶段严格串行，隔离服保持暂停。

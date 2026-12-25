@@ -2469,7 +2469,8 @@ public final class NetworkTracer {
         double d4;
         int n2 = lowResGrid.worldX(lowResGrid.gi(n));
         int n3 = lowResGrid.worldZ(lowResGrid.gj(n));
-        long l2 = (long)Math.floorDiv(n2, 64) << 32 ^ (long)Math.floorDiv(n3, 64) & 0xFFFFFFFFL;
+        // 混合完整湿度格坐标，避免同一 z 行在低位寻址表中形成连续探测簇。
+        long l2 = ColumnKey.of(Math.floorDiv(n2, 64), Math.floorDiv(n3, 64));
         double d5 = columnCache.get(l2, Double.NaN);
         if (!Double.isNaN(d5)) {
             d4 = d5;
