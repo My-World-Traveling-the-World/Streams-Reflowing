@@ -1,5 +1,18 @@
 # 待办任务（TASKS）
 
+## 2026-12-25 第十五批相邻角点复用
+
+河流从 `72dc61cd` 继续，方法与验证见[第十五批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-fifteenth-fixes.md)。
+
+- [x] SR-AUD-06 相邻单元按真实坐标和语义复用共享角点，每个标记仍使用四条值数组。
+- [x] 17 项定向回归通过，旧源码同组四项失败，覆盖数值切换、不同深度、异常失效、公共角点入口及 Extern 顺序。
+- [x] 普通及放大化、两个种子共 1024 列输出一致，角点计算 179200→98000，远隔稀疏工作量与基线相同。
+- [x] 数组重排职责拆为 54 有效行的 `FormCornerColumns`，`FormEval` 为 990 有效行。
+- [ ] SR-AUD-01 全部消费者证明或有界按需准备，SR-AUD-06 精度门及实际后端，SR-AUD-08 其余缓存与线程生命周期。
+- [ ] R7 实际 GPU/RTF、网络与完整冷暖预热。
+
+玩家 `maxRiverPlanY=1` 与 GPU 参数保留。河流 → 长城全部启动计划持久化且完整保护发布 → 道路严格串行，隔离服保持暂停。最终全量、构件和启用包以本批交付为准。
+
 ## 2026-12-25 第十四批线程池并发修复
 
 河流从 `4d8afc3f` 继续，实现及证据见[第十四批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-fourteenth-fixes.md)。

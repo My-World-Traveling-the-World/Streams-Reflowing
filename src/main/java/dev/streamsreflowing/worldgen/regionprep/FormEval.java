@@ -47,10 +47,7 @@ public final class FormEval {
     /** 求值器由线程独占，最近单元只保留地表扫描实际需要的连续高层角点。 */
     private CornerKey cachedCorners;
     private static final int CORNER_LAYER_BATCH = 8;
-    private final int[] cornerXs = new int[4];
-    private final int[] cornerZs = new int[4];
-    /** [lowestCachedCorner, 顶层] 已完整求值，未访问的低层不能直接读取。 */
-    private int lowestCachedCorner;
+    private final FormCornerColumns cornerColumns = new FormCornerColumns();
     private final boolean reusableCorners;
     private long cornerBuilds;
     private long cornerValueComputations;
@@ -353,6 +350,7 @@ public final class FormEval {
             double d5 = (double)(n2 - n14) / (double)n6;
             if (this.w == null || this.w.length != n10 * 4 || this.w[0].length != n8 + 1) {
                 this.w = new double[n10 * 4][n8 + 1];
+                this.cornerColumns.reset();
                 this.cachedCorners = null;
             }
             this.a(list);
@@ -361,12 +359,9 @@ public final class FormEval {
                 var key = new CornerKey(n11, n12, n3, n4, n5, n6, this.d, this.f);
                 boolean fresh = !key.equals(this.cachedCorners);
                 if (this.reusableCorners && fresh) {
-                    this.lowestCachedCorner = n8 + 1;
+                    this.w = this.cornerColumns.move(this.w, this.canShareCorners(key),
+                            n13, n14, n6, n8 + 1);
                     this.cachedCorners = key;
-                    this.cornerXs[0] = this.cornerXs[2] = n13;
-                    this.cornerXs[1] = this.cornerXs[3] = n13 + n6;
-                    this.cornerZs[0] = this.cornerZs[1] = n14;
-                    this.cornerZs[2] = this.cornerZs[3] = n14 + n6;
                 } else if (!this.reusableCorners) {
                     // 外部回调可能有状态，保留原有完整角点的求值顺序。
                     this.cachedCorners = null;
@@ -469,10 +464,15 @@ public final class FormEval {
     }
 
     private void a(List<FieldForm.Interp> list, double[][] dArray, int[] nArray, int[] nArray2, int n, int n2, int n3, int n4) {
+        this.a(list, dArray, nArray, nArray2, n, n2, n3, n4, 0, 4);
+    }
+
+    private void a(List<FieldForm.Interp> list, double[][] dArray, int[] nArray, int[] nArray2,
+            int n, int n2, int n3, int n4, int firstCorner, int endCorner) {
         int n5 = Math.floorDiv(n, n2);
         int n6 = list.size();
         int[] nArray3 = this.F;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = firstCorner; i < endCorner; ++i) {
             this.d();
             for (int j = n3; j <= n4; ++j) {
                 int n7 = (n5 + j) * n2;
@@ -551,17 +551,32 @@ public final class FormEval {
         return n3;
     }
 
-    /** 从上往下补一批高度层，找到地表后不再计算更低的插值子树。 */
+    private boolean canShareCorners(CornerKey key) {
+        var previous = this.cachedCorners;
+        return previous != null && previous.minY() == key.minY()
+                && previous.maxY() == key.maxY() && previous.cellHeight() == key.cellHeight()
+                && previous.cellWidth() == key.cellWidth() && previous.pin() == key.pin()
+                && previous.floats() == key.floats()
+                && Math.abs((long) key.cellX() - previous.cellX()) <= 1
+                && Math.abs((long) key.cellZ() - previous.cellZ()) <= 1;
+    }
+
+    /** 从上往下补各条角点列所缺的高度层，找到地表后停止向下求值。 */
     private void completeCornerLayers(List<FieldForm.Interp> markers, CornerKey key, int needed) {
-        if (needed >= this.lowestCachedCorner) return;
-        int from = Math.max(0, needed - CORNER_LAYER_BATCH + 1);
+        boolean completed = false;
         // 上一高度层已安装插值替换值。计算原始角点前切换代次，嵌套 Interp 才会重算子树。
-        this.b();
-        this.a(markers, this.w, this.cornerXs, this.cornerZs,
-                key.minY(), key.cellHeight(), from, this.lowestCachedCorner - 1);
-        this.lowestCachedCorner = from;
+        for (int corner = 0; corner < 4; corner++) {
+            if (needed >= this.cornerColumns.lowest[corner]) continue;
+            if (!completed) this.b();
+            int from = Math.max(0, needed - CORNER_LAYER_BATCH + 1);
+            this.a(markers, this.w, this.cornerColumns.xs, this.cornerColumns.zs,
+                    key.minY(), key.cellHeight(), from, this.cornerColumns.lowest[corner] - 1,
+                    corner, corner + 1);
+            this.cornerColumns.lowest[corner] = from;
+            completed = true;
+        }
         // 角点各有独立 XZ，接下来恢复目标列的二维节点缓存。
-        this.d();
+        if (completed) this.d();
     }
 
     private boolean a(int n, byte[] byArray) {
