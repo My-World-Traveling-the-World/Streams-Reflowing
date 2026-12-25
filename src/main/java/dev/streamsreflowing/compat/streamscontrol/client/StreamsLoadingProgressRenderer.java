@@ -48,8 +48,10 @@ public final class StreamsLoadingProgressRenderer {
         int innerWidth = width - PADDING * 2;
         int bandHeight = layout.bandHeight();
         int height = layout.height();
+        // 原版百分比使用独立文字批次，先刷出它，再以更高深度绘制不透明卡片。
+        graphics.flush();
         graphics.pose().pushPose();
-        graphics.pose().translate(layout.x(), layout.y(), 0);
+        graphics.pose().translate(layout.x(), layout.y(), 300);
         graphics.pose().scale(layout.scale(), layout.scale(), 1F);
         int left = 0;
         int top = 0;
@@ -97,6 +99,7 @@ public final class StreamsLoadingProgressRenderer {
         Component detail = Component.translatable("plaincraft.streams.loading_progress.detail",
                 snapshot.alreadyReadyPlates(), snapshot.activeWorkers(), snapshot.buildWorkers());
         drawFitted(graphics, font, detail, x, y, innerWidth, TEXT_MUTED);
+        graphics.flush();
         graphics.pose().popPose();
     }
 

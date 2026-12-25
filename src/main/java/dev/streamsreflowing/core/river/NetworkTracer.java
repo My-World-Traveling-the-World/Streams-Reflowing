@@ -19,6 +19,7 @@ import dev.streamsreflowing.core.river.RiverNetwork;
 import dev.streamsreflowing.core.river.RiverSegment;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import dev.streamsreflowing.core.terrain.WetnessSampler;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.AbstractCollection;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -1006,7 +1007,7 @@ public final class NetworkTracer {
             nArray3[n136] = nArray3[n136] + 1;
         }
         long l17 = System.nanoTime();
-        if (Boolean.getBoolean("streamsreflowing.caldiag")) {
+        if (Boolean.getBoolean("streamsreflowing.caldiag") || l17 - l4 >= 500_000_000L) {
             Constants.LOG.info("[SR-ROUTE] plate {}: pflood {} ms, d8+thin {} ms, lakes {} ms, ponds {} ms, reach {} ms, trim {} ms", plateDomain.key(), (l5 - l4) / 1000000L, (l6 - l5) / 1000000L, (l13 - l6) / 1000000L, (l15 - l13) / 1000000L, (l16 - l15) / 1000000L, (l17 - l16) / 1000000L);
         }
         for (n122 = 0; n122 < P.length(); ++n122) {
@@ -1105,6 +1106,7 @@ public final class NetworkTracer {
             dArrayHead = new double[arrayList7.size()];
             nArray4 = new int[arrayList7.size()];
         }
+        long lakeContactsFinished = System.nanoTime();
         int[] nArrayOutlets = new int[listLakeIdx.size()];
         for (int i = 0; i < nArrayOutlets.length; ++i) {
             nArrayOutlets[i] = listLakeIdx.get(i).intValue();
@@ -1133,6 +1135,7 @@ public final class NetworkTracer {
             RiverSegment riverSegment = (RiverSegment)arrayList7.get(i);
             nArray6[i] = Math.max(nArray6[i], (int)Math.round(dArrayW2[i]) + RiverEngine.insetFor((riverSegment.w1() + riverSegment.w2()) * 0.5, streamsConfig));
         }
+        long lakeFloorsFinished = System.nanoTime();
         int[] nArrayChain = NetworkTracer.chainIds(arrayList7);
         double d48 = Math.max(8.0, streamsConfig.maxWidth() * 2.0);
         HashMap<Long, List<Integer>> hashMap5 = new HashMap<Long, List<Integer>>();
@@ -1162,6 +1165,7 @@ public final class NetworkTracer {
             NetworkTracer.a(arrayList7, nArray6);
             if (!bl7) break;
         }
+        long gradesFinished = System.nanoTime();
         if (K != null) {
             NetworkTracer.a(plateDomain, arrayList7, nArrayOutlets, iterator);
         }
@@ -1219,6 +1223,13 @@ public final class NetworkTracer {
         long assembleStarted = System.nanoTime();
         var network = NetworkTracer.assemble(plateDomain.key(), arrayList7, iterator, streamsConfig);
         long finished = System.nanoTime();
+        // 慢板自动拆出后处理，现场无需重开调试配置即可分清湖接触、标高传播与尾部检查。
+        if (assembleStarted - l18 >= 500_000_000L)
+            Constants.LOG.info("[SR-POST-PHASES] plate={} lakeContactsMs={} lakeFloorsMs={} gradesMs={} finalChecksMs={}",
+                    plateDomain.key(), (lakeContactsFinished - l18) / 1_000_000L,
+                    (lakeFloorsFinished - lakeContactsFinished) / 1_000_000L,
+                    (gradesFinished - lakeFloorsFinished) / 1_000_000L,
+                    (assembleStarted - gradesFinished) / 1_000_000L);
         // 每板只记录一次互不重叠的墙钟阶段，链内并行任务另用已有工作量计数。
         Constants.LOG.info("[SR-PLATE-PHASES] plate={} gridFillMs={} routingMs={} chainsAndLakesMs={} "
                         + "postMs={} assembleMs={} totalMs={} segments={} lakes={}",
@@ -1241,7 +1252,8 @@ public final class NetworkTracer {
         if (n6 == 0) {
             return;
         }
-        HashMap<Long, Integer> hashMap = new HashMap<Long, Integer>();
+        // 量化 XZ 的两半可能相同，完整 long 混合避免 x^z 全部落入同一哈希桶。
+        Map<Long, Integer> hashMap = new Long2ObjectOpenHashMap<>();
         DoubleList arrayList = new DoubleList();
         int[] nArray2 = new int[n6];
         int[] nArray3 = new int[n6];
@@ -1319,7 +1331,7 @@ public final class NetworkTracer {
         if (n3 == 0) {
             return;
         }
-        HashMap<Long, Integer> hashMap = new HashMap<Long, Integer>();
+        Map<Long, Integer> hashMap = new Long2ObjectOpenHashMap<>();
         DoubleList arrayList = new DoubleList();
         int[] nArray = new int[n3];
         int[] nArray2 = new int[n3];
@@ -1651,7 +1663,7 @@ public final class NetworkTracer {
             RiverSegment object;
             int n2 = list.size();
             int[] nArray = NetworkTracer.chainIds(list);
-            HashMap<Long, Integer> hashMap = new HashMap<Long, Integer>(n2 * 2);
+            Map<Long, Integer> hashMap = new Long2ObjectOpenHashMap<>(n2 * 2);
             for (int j = 0; j < n2; ++j) {
                 object = list.get(j);
                 hashMap.putIfAbsent(NetworkTracer.a(((RiverSegment)object).x1(), ((RiverSegment)object).z1()), nArray[j]);
