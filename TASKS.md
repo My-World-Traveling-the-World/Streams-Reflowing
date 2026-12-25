@@ -1,5 +1,9 @@
 # 待办任务（TASKS）
 
+## 2026-12-25 第十七批联合离线验证
+
+本批五项已分别结案，河流全量 225/225、正式构建及计划契约通过。河流构件与客户端摘要相同，本次实际替换道路及长城两个启用包。逐项范围见[执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)，完整结果见[第十七批交付](../roadweaver-next/docs/maintenance/2026-12-25-independent-audits-seventeenth-fixes.md)。河流完成 → 长城全部启动计划持久化且保护发布 → 道路严格串行，玩家高度及 GPU 参数保留，隔离服保持暂停。
+
 ## 2026-12-25 第十六批具体离线任务
 
 OF16-S01 已完成 `NetworkTracer` 湿度格散列，定向 4/4、全量 225/225，通过打包和当前启用包替换。八组完整建图输出一致，总缓存探测由 952596 降至 158705。中断回退候选经引擎核对已撤回，生产 base 入口会提前停止。逐项状态及联合交付见[离线优化执行清单](../roadweaver-next/docs/maintenance/2026-12-25-offline-optimization-checklist.md)。高度和 GPU 参数保留，三阶段严格串行，隔离服保持暂停。
