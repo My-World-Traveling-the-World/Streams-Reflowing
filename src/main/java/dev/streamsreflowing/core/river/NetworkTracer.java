@@ -588,14 +588,13 @@ public final class NetworkTracer {
                                 List<Integer> list2 = object11 == n73 ? list : localBasin.poolAt((int)object11, lowResGrid);
                                 lArray[4] = lArray[4] + (System.nanoTime() - l11);
                                 if (list2 == null) continue;
-                                if (object11 != n73) {
-                                    dArray2[0] = 0.0;
-                                    dArray2[1] = 0.0;
-                                }
+                                // 较低水位可能洪泛失败。原水位的掩码和水深统计必须一起保留。
+                                double[] trialStats = object11 == n73 ? dArray2 : new double[2];
                                 long l12 = System.nanoTime();
-                                Lake lake3 = object11 == n73 ? lake2 : NetworkTracer.a(list2, object11, terrainSampler, lowResGrid, plateDomain, streamsConfig.borderMargin(), dArray2, blArrayCellScratch);
+                                Lake lake3 = object11 == n73 ? lake2 : NetworkTracer.a(list2, object11, terrainSampler, lowResGrid, plateDomain, streamsConfig.borderMargin(), trialStats, blArrayCellScratch);
                                 lArray[5] = lArray[5] + (System.nanoTime() - l12);
                                 if (lake3 == null) continue;
+                                dArray2 = trialStats;
                                 lake = lake3;
                                 object2 = object11;
                                 var105_246 = list2;
@@ -687,9 +686,10 @@ public final class NetworkTracer {
             Constants.LOG.info("[SR-FILLSTATS] plate {}: {} river cells ({} on lakes); non-lake fill >3 blocks: {}; deepest {} at ({},{})", plateDomain.key(), n96, n97, n18, String.format(Locale.ROOT, "%.1f", d), n98, n99);
         }
         long l13 = System.nanoTime();
-        if (bl2) {
+        if (bl2 || l13 - l6 >= 1_000_000_000L) {
+            Constants.LOG.info("[SR-LAKES] plate {}: basins {} oversize {} depthGated {} qualified {} thinned {} fineFloods {} ({} coarse cells, {} rejected) built {}", plateDomain.key(), n54, n55, n58, n56, n57, n60, l7, n61, iterator.size());
             long l14 = lArray[2] + lArray[3] + lArray[4] + lArray[5];
-            Constants.LOG.info("[SR-LAKESTEP] plate {}: probes {} ms, redetect {} ms, poolAt {} ms, flood {} ms (warm {} ms of it), other {} ms of {} ms total", plateDomain.key(), lArray[2] / 1000000L, lArray[3] / 1000000L, lArray[4] / 1000000L, lArray[5] / 1000000L, lArray[7] / 1000000L, (l13 - l6 - l14) / 1000000L, (l13 - l6) / 1000000L);
+            Constants.LOG.info("[SR-LAKESTEP] plate {}: probes {} ms, redetect {} ms, poolAt {} ms, flood {} ms (fine sampling {} ms of it), other {} ms of {} ms total", plateDomain.key(), lArray[2] / 1000000L, lArray[3] / 1000000L, lArray[4] / 1000000L, lArray[5] / 1000000L, lArray[7] / 1000000L, (l13 - l6 - l14) / 1000000L, (l13 - l6) / 1000000L);
         }
         d = d13 * 16.0;
         boolean[] blArray8 = new boolean[n30];
@@ -1190,7 +1190,6 @@ public final class NetworkTracer {
             }
             n10 = Math.max(1, arrayList7.size());
             Constants.LOG.info("[SR-QUALITY] plate {}: segs {}, length {}, meanGrade {}, meanWidth {}, lakes {}", plateDomain.key(), arrayList7.size(), String.format(Locale.ROOT, "%.1f", d49), String.format(Locale.ROOT, "%.3f", d50 / (double)n10), String.format(Locale.ROOT, "%.3f", d51 / (double)n10), iterator.size());
-            Constants.LOG.info("[SR-LAKES] plate {}: basins {} oversize {} depthGated {} qualified {} thinned {} fineFloods {} ({} coarse cells, {} rejected) built {}", plateDomain.key(), n54, n55, n58, n56, n57, n60, l7, n61, iterator.size());
         }
         if ((n5 = NetworkTracer.b(arrayList7, streamsConfig)) > 0 && Boolean.getBoolean("streamsreflowing.caldiag")) {
             Constants.LOG.info("[SR-MERGE] plate {}: absorbed {} thin engulfed crossing segment(s)", (Object)plateDomain.key(), (Object)n5);
@@ -2176,6 +2175,13 @@ public final class NetworkTracer {
         }
         int n20 = n15 - n14 + 1;
         n132 = n17 - n16 + 1;
+        // 裁剪后种子落在窗口外，或它自己就是外泄边界时，回填高度至多等于原地面。
+        // 与下方八邻域外泄判定一致，省去整窗精采和堆排序。
+        int seedX = lowResGrid.gi(n);
+        int seedZ = lowResGrid.gj(n);
+        if (seedX <= n14 || seedX >= n15 || seedZ <= n16 || seedZ >= n17
+                || !lowResGrid.valid(seedX - 1, seedZ - 1) || !lowResGrid.valid(seedX + 1, seedZ + 1)) return null;
+        int seedIndex = (seedZ - n16) * n20 + seedX - n14;
         double[] dArray3 = new double[n20 * n132];
         boolean[] blArray = new boolean[n20 * n132];
         for (n12 = 0; n12 < n132; ++n12) {
@@ -2215,6 +2221,8 @@ public final class NetworkTracer {
             double dKey = priorityQueue.key();
             int nHeap = priorityQueue.value();
             priorityQueue.pop();
+            // 最小堆首次弹出种子时已得到最低溢流面，后续积水范围只读原始高度。
+            if (nHeap == seedIndex) break;
             if (dKey > dArray4[n9 = nHeap] + 1.0E-9) continue;
             n8 = n9 % n20;
             n7 = n9 / n20;
@@ -2227,12 +2235,7 @@ public final class NetworkTracer {
                 priorityQueue.add(d, n2);
             }
         }
-        n10 = lowResGrid.gi(n) - n14;
-        n9 = lowResGrid.gj(n) - n16;
-        if (n10 < 0 || n10 >= n20 || n9 < 0 || n9 >= n132 || !blArray[n9 * n20 + n10]) {
-            return null;
-        }
-        n8 = n9 * n20 + n10;
+        n8 = seedIndex;
         if (dArray4[n8] - dArray3[n8] <= 0.001) {
             return null;
         }

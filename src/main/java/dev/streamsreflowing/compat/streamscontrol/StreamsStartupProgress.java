@@ -27,12 +27,14 @@ public final class StreamsStartupProgress {
     }
 
     /** 先登记会话，再进入可能失败的配置加载、采样池和引擎初始化。 */
-    static synchronized void initialize(Object session) {
+    static synchronized long initialize(Object session) {
         clear();
         owner = session;
         stage = Stage.INITIALIZING;
-        STARTED_AT_NANOS.set(System.nanoTime());
+        long started = System.nanoTime();
+        STARTED_AT_NANOS.set(started);
         ACTIVE.set(true);
+        return started;
     }
 
     public static synchronized void begin(int totalPlates, int alreadyReadyPlates, int buildWorkers) {

@@ -4,16 +4,15 @@ import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
-import java.util.AbstractCollection;
-import java.util.ArrayDeque;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Iterator;
 import java.util.List;
 
 /** 细湖洪泛阶段单独拥有采样与边界判定；保留原迭代顺序以免改变湖形。 */
 final class FineLakeRefiner {
-    private static boolean a(LowResGrid lowResGrid, boolean[] blArray, int n, int n2, int n3) {
+    private static boolean isInterior(LowResGrid lowResGrid, boolean[] blArray, int n, int n2) {
         if (n == n2) {
             return true;
         }
@@ -47,7 +46,6 @@ final class FineLakeRefiner {
         int n12;
         int n13;
         int n142;
-        int n15 = 3;
         int n16 = 3 * lowResGrid.spacing;
         int n17 = lowResGrid.spacing >> 1;
         int n18 = Integer.MAX_VALUE;
@@ -68,7 +66,7 @@ final class FineLakeRefiner {
         n12 = (n21 + n17 + n16 - n142) / 3 + 1;
         long[] lArray = new long[n13 * n12 + 63 >>> 6];
         boolean[] blArray2 = new boolean[n13 * n12];
-        ArrayDeque<Integer> arrayDeque = new ArrayDeque<Integer>();
+        var frontier = new ArrayList<Integer>();
         int[] nTop = new int[4];
         double[] dTop = new double[4];
         int nTopCount = 0;
@@ -87,14 +85,16 @@ final class FineLakeRefiner {
                 ++nTopCount;
             }
         }
-        int n23 = -1;
+        int seed = -1;
+        double seedHeight = Double.NaN;
         for (int i = 0; i < nTopCount; ++i) {
-            int n24 = nTop[i];
-            if (!(terrainSampler.groundHeight(lowResGrid.worldX(lowResGrid.gi(n24)), lowResGrid.worldZ(lowResGrid.gj(n24))) < (double)n4)) continue;
-            n23 = n24;
+            int cell = nTop[i];
+            seedHeight = terrainSampler.groundHeight(lowResGrid.worldX(lowResGrid.gi(cell)), lowResGrid.worldZ(lowResGrid.gj(cell)));
+            if (!(seedHeight < n4)) continue;
+            seed = cell;
             break;
         }
-        if (n23 < 0) {
+        if (seed < 0) {
             if (Boolean.getBoolean("streamsreflowing.caldiag")) {
                 Constants.LOG.info("[SR-FINEFLOOD] floor-dry level={} fill={}", (Object)n4, (Object)list.size());
             }
@@ -102,24 +102,25 @@ final class FineLakeRefiner {
         }
         ArrayList<Integer> arrayList2 = new ArrayList<Integer>();
         for (int n25 : list) {
-            if (!FineLakeRefiner.a(lowResGrid, blArray, n25, n23, n4)) continue;
+            if (!isInterior(lowResGrid, blArray, n25, seed)) continue;
             arrayList2.add(n25);
         }
-        long l = System.nanoTime();
-        ArrayList<Integer> arrayList3 = arrayList2;
-        LowResGrid.parallelFor(arrayList3.size(), n -> {
-            int n2 = (Integer)arrayList3.get(n);
-            terrainSampler.groundHeight(lowResGrid.worldX(lowResGrid.gi(n2)), lowResGrid.worldZ(lowResGrid.gj(n2)));
+        long sampleStart = System.nanoTime();
+        double[] interior = new double[arrayList2.size()];
+        int floorCell = seed;
+        double floorHeight = seedHeight;
+        LowResGrid.parallelFor(interior.length, index -> {
+            int cell = arrayList2.get(index);
+            interior[index] = cell == floorCell ? floorHeight : terrainSampler.groundHeight(lowResGrid.worldX(lowResGrid.gi(cell)),
+                    lowResGrid.worldZ(lowResGrid.gj(cell)));
         });
-        long[] lArray2 = timings;
-        lArray2[7] = lArray2[7] + (System.nanoTime() - l);
+        timings[7] += System.nanoTime() - sampleStart;
         int n26 = 0;
-        Iterator<Integer> iteratorCells = arrayList2.iterator();
-        while (iteratorCells.hasNext()) {
-            int n27;
-            int n28 = iteratorCells.next();
+        for (int index = 0; index < interior.length; index++) {
+            int n28 = arrayList2.get(index);
             int n29 = lowResGrid.worldX(lowResGrid.gi(n28));
-            double d2 = terrainSampler.groundHeight(n29, n27 = lowResGrid.worldZ(lowResGrid.gj(n28)));
+            int n27 = lowResGrid.worldZ(lowResGrid.gj(n28));
+            double d2 = interior[index];
             if (d2 >= (double)n4) {
                 ++n26;
                 continue;
@@ -138,7 +139,7 @@ final class FineLakeRefiner {
                     blArray2[n5] = true;
                     int n30 = n5 >>> 6;
                     lArray[n30] = lArray[n30] | 1L << (n5 & 0x3F);
-                    arrayDeque.add(n5);
+                    frontier.add(n5);
                 }
             }
         }
@@ -148,172 +149,128 @@ final class FineLakeRefiner {
             }
             return null;
         }
-        boolean[] blArray5 = new boolean[n13 * n12];
-        int n31 = n17 / 3 + 5;
-        boolean[] blArray6 = blArray5;
-        AbstractCollection abstractCollection = null;
-        AbstractCollection abstractCollection2 = null;
-        // 队列改用 long 打包（原来是 int：(gx << 14) | (gz << 4) | depth）。
-        // int 版本里 gz 只有 10 位（掩码 1023）、深度只有 4 位（& 15）：
-        //   · 窗口 z 跨度超过 1024 个 3 格单元（>3072 格）时 gz 会溢进 gx 位，静默变成另一个格子；
-        //   · 深度上限 n31 超过 15 时 (pd+1) & 15 回绕到 0，BFS 会重复入队/绕圈。
-        // 两者都不打日志、只表现为"采样结果不对"。long 打包给 gx/gz 各 24 位、depth 16 位，
-        // 位宽不可能撞；入队顺序与格子集合与 int 版完全一致 ⇒ 等价改造。
-        long[] bfsQueue = new long[128];
-        int bfsHead = 0;
-        int bfsTail = 0;
-        Iterator<Integer> iteratorBase = list.iterator();
-        while (iteratorBase.hasNext()) {
-            int n32 = iteratorBase.next();
-            if (FineLakeRefiner.a(lowResGrid, blArray, n32, n23, n4)) continue;
-            n11 = (lowResGrid.worldX(lowResGrid.gi(n32)) - n22) / 3;
-            n10 = (lowResGrid.worldZ(lowResGrid.gj(n32)) - n142) / 3;
-            if (n11 < 0 || n11 >= n13 || n10 < 0 || n10 >= n12 || blArray6[n10 * n13 + n11] != false) continue;
-            blArray6[n10 * n13 + n11] = true;
-            if (bfsTail == bfsQueue.length) bfsQueue = Arrays.copyOf(bfsQueue, bfsQueue.length * 2);
-            bfsQueue[bfsTail++] = ((long) n11 << 40) | ((long) n10 << 16);
-        }
-        long[] bfsCollected = new long[Math.max(16, bfsTail)];
-        int bfsCount = 0;
-        while (bfsHead < bfsTail) {
-            long packed = bfsQueue[bfsHead++];
-            int px = (int) (packed >>> 40);
-            int pz = (int) ((packed >>> 16) & 0xFFFFFFL);
-            int pd = (int) (packed & 0xFFFFL);
-            if (bfsCount == bfsCollected.length) bfsCollected = Arrays.copyOf(bfsCollected, bfsCollected.length * 2);
-            bfsCollected[bfsCount++] = packed;
-            if (pd >= n31) continue;
-            for (n11 = -1; n11 <= 1; ++n11) {
-                for (n10 = -1; n10 <= 1; ++n10) {
-                    n9 = px + n10;
-                    n8 = pz + n11;
-                    if (n10 == 0 && n11 == 0 || n9 < 0 || n9 >= n13 || n8 < 0 || n8 >= n12 || blArray6[n8 * n13 + n9] != false) continue;
-                    blArray6[n8 * n13 + n9] = true;
-                    if (bfsTail == bfsQueue.length) bfsQueue = Arrays.copyOf(bfsQueue, bfsQueue.length * 2);
-                    bfsQueue[bfsTail++] = ((long) n9 << 40) | ((long) n8 << 16)
-                            | (((long) (pd + 1)) & 0xFFFFL);
-                }
-            }
-        }
-        long l2 = System.nanoTime();
-        final long[] arrayList4 = bfsCollected;
-        LowResGrid.parallelFor(bfsCount, n3 -> {
-            long packed = arrayList4[n3];
-            terrainSampler.groundHeight(n22 + (int) (packed >>> 40) * 3,
-                    n142 + (int) ((packed >>> 16) & 0xFFFFFFL) * 3);
-        });
-        long[] lArray3 = timings;
-        lArray3[7] = lArray3[7] + (System.nanoTime() - l2);
-        n31 = Math.max(4096, 4 * list.size() * (lowResGrid.spacing / 3 + 1) * (lowResGrid.spacing / 3 + 1));
-        int n33 = 0;
-        abstractCollection = new ArrayList();
-        while (!arrayDeque.isEmpty()) {
-            abstractCollection.add((Integer)((Integer)arrayDeque.poll()));
-        }
-        abstractCollection2 = new ArrayList<int[]>();
-        while (!abstractCollection.isEmpty()) {
-            int n34;
-            int n35;
-            int n36;
-            int n37;
-            int n38;
-            int n39;
-            int n40;
-            long[] arrayListWork = new long[128];
-            int workCount = 0;
-            Iterator iterator = abstractCollection.iterator();
-            while (iterator.hasNext()) {
-                n10 = (Integer)iterator.next();
-                int n41 = n10 % n13;
-                n8 = n10 / n13;
-                for (n7 = 0; n7 < 4; ++n7) {
-                    n6 = n41 + (n7 == 0 ? -1 : (n7 == 1 ? 1 : 0));
-                    n5 = n8 + (n7 == 2 ? -1 : (n7 == 3 ? 1 : 0));
-                    if (n6 < 0 || n6 >= n13 || n5 < 0 || n5 >= n12 || blArray2[n5 * n13 + n6]) continue;
-                    n40 = n22 + n6 * 3;
-                    n39 = n142 + n5 * 3;
-                    if (blArray5[n5 * n13 + n6] == false) {
-                        blArray5[n5 * n13 + n6] = true;
-                        if (workCount == arrayListWork.length) arrayListWork = Arrays.copyOf(arrayListWork, arrayListWork.length * 2);
-                        arrayListWork[workCount++] = ((long)n40 << 32) | ((long)n39 & 0xFFFFFFFFL);
-                    }
-                    n38 = n22 + n41 * 3;
-                    n37 = n142 + n8 * 3;
-                    n36 = Integer.signum(n40 - n38);
-                    n35 = Integer.signum(n39 - n37);
-                    for (n34 = 1; n34 < 3; ++n34) {
-                        if (workCount == arrayListWork.length) arrayListWork = Arrays.copyOf(arrayListWork, arrayListWork.length * 2);
-                        arrayListWork[workCount++] = ((long)(n38 + n36 * n34) << 32) | ((long)(n37 + n35 * n34) & 0xFFFFFFFFL);
-                    }
-                }
-            }
-            if (workCount > 0) {
-                long l3 = System.nanoTime();
-                final long[] arrayList5 = arrayListWork;
-                LowResGrid.parallelFor(workCount, n -> {
-                    long packed = arrayList5[n];
-                    terrainSampler.groundHeight((int)(packed >> 32), (int)packed);
-                });
-                long[] lArray4 = timings;
-                lArray4[7] = lArray4[7] + (System.nanoTime() - l3);
-            }
-            for (int i = 0; i < abstractCollection.size(); ++i) {
-                if (++n33 > n31) {
+        // 只采从当前水面真正能走到的四邻边。旧预热从整个湖岸向外扫多圈，
+        // 会把高岸后面不会参与洪泛的山体也送入精采。并行取高，仍按原队列顺序落掩码。
+        int budget = Math.max(4096, 4 * list.size() * (lowResGrid.spacing / 3 + 1) * (lowResGrid.spacing / 3 + 1));
+        var next = new ArrayList<Integer>();
+        var edges = new FloodEdges(n22, n142, n13, n12, terrainSampler, n4);
+        while (!frontier.isEmpty()) {
+            int count = Math.min(budget, frontier.size());
+            edges.collect(frontier, count, blArray2);
+            long started = System.nanoTime();
+            LowResGrid.parallelFor(edges.first.size(), edges::sample);
+            timings[7] += System.nanoTime() - started;
+            for (int i = 0; i < edges.size; i++) {
+                int target = edges.targets[i];
+                double depth = edges.depths[i];
+                if (blArray2[target] || depth < 0) continue;
+                blArray2[target] = true;
+                if (depth == 0) continue;
+                int col = target % n13;
+                int row = target / n13;
+                int x = n22 + col * 3;
+                int z = n142 + row * 3;
+                if (!plateDomain.contains(x, z) || plateDomain.borderDistance(x, z) < d
+                        || col == 0 || col == n13 - 1 || row == 0 || row == n12 - 1) {
                     if (Boolean.getBoolean("streamsreflowing.caldiag")) {
-                        Constants.LOG.info("[SR-FINEFLOOD] budget level={} fill={} budget={}", n4, list.size(), n31);
+                        Constants.LOG.info("[SR-FINEFLOOD] border at {},{} level={} fill={}", x, z, n4, list.size());
                     }
                     return null;
                 }
-                n10 = (Integer)((List)abstractCollection).get(i);
-                int n42 = n10 % n13;
-                n8 = n10 / n13;
-                for (n7 = 0; n7 < 4; ++n7) {
-                    n6 = n42 + (n7 == 0 ? -1 : (n7 == 1 ? 1 : 0));
-                    n5 = n8 + (n7 == 2 ? -1 : (n7 == 3 ? 1 : 0));
-                    if (n6 < 0 || n6 >= n13 || n5 < 0 || n5 >= n12 || blArray2[n40 = n5 * n13 + n6]) continue;
-                    blArray2[n40] = true;
-                    n39 = n22 + n6 * 3;
-                    n38 = n142 + n5 * 3;
-                    if (!(terrainSampler.groundHeight(n39, n38) < (double)n4)) continue;
-                    n37 = n22 + n42 * 3;
-                    n36 = n142 + n8 * 3;
-                    n35 = Integer.signum(n39 - n37);
-                    n34 = Integer.signum(n38 - n36);
-                    boolean bl = false;
-                    for (int j = 1; j < 3 && !bl; ++j) {
-                        bl = terrainSampler.groundHeight(n37 + n35 * j, n36 + n34 * j) >= (double)n4;
-                    }
-                    if (bl) {
-                        blArray2[n40] = false;
-                        continue;
-                    }
-                    if (!plateDomain.contains(n39, n38) || plateDomain.borderDistance(n39, n38) < d) {
-                        if (Boolean.getBoolean("streamsreflowing.caldiag")) {
-                            Constants.LOG.info("[SR-FINEFLOOD] border at {},{} level={} fill={}", n39, n38, n4, list.size());
-                        }
-                        return null;
-                    }
-                    if (n6 == 0 || n6 == n13 - 1 || n5 == 0 || n5 == n12 - 1) {
-                        if (Boolean.getBoolean("streamsreflowing.caldiag")) {
-                            Constants.LOG.info("[SR-FINEFLOOD] bound at {},{} level={} fill={}", n39, n38, n4, list.size());
-                        }
-                        return null;
-                    }
-                    if (dArray != null) {
-                        dArray[0] = dArray[0] + ((double)n4 - terrainSampler.groundHeight(n39, n38));
-                        dArray[1] = dArray[1] + 1.0;
-                    }
-                    int n43 = n40 >>> 6;
-                    lArray[n43] = lArray[n43] | 1L << (n40 & 0x3F);
-                    abstractCollection2.add(n40);
+                if (dArray != null) {
+                    dArray[0] += depth;
+                    dArray[1]++;
                 }
+                lArray[target >>> 6] |= 1L << (target & 63);
+                next.add(target);
             }
-            AbstractCollection abstractCollection3 = abstractCollection;
-            abstractCollection = abstractCollection2;
-            abstractCollection2 = abstractCollection3;
-            abstractCollection2.clear();
+            if (count < frontier.size()) {
+                if (Boolean.getBoolean("streamsreflowing.caldiag")) {
+                    Constants.LOG.info("[SR-FINEFLOOD] budget level={} fill={}", n4, list.size());
+                }
+                return null;
+            }
+            budget -= count;
+            var old = frontier;
+            frontier = next;
+            next = old;
+            next.clear();
         }
         return new Lake(n4, 0, 3, n22, n142, n13, n12, lArray);
     }
 
+    /** 每轮复用同一组边。高岸可以封列，边上有脊只能封当前来向。 */
+    private static final class FloodEdges {
+        private final int minX, minZ, width, height, level;
+        private final TerrainSampler sampler;
+        private int[] sources = new int[128];
+        private int[] targets = new int[128];
+        // 按目标列串起来向，只为当前一圈湖岸留索引。提交仍按原边序，保持水深浮点累加顺序。
+        private final IntArrayList first = new IntArrayList();
+        private final Int2IntOpenHashMap tail = new Int2IntOpenHashMap();
+        private int[] next = new int[128];
+        private double[] depths = new double[128];
+        private int size;
+
+        FloodEdges(int minX, int minZ, int width, int height, TerrainSampler sampler, int level) {
+            this.minX = minX;
+            this.minZ = minZ;
+            this.width = width;
+            this.height = height;
+            this.sampler = sampler;
+            this.level = level;
+            tail.defaultReturnValue(-1);
+        }
+
+        void collect(List<Integer> frontier, int count, boolean[] visited) {
+            size = 0;
+            first.clear();
+            tail.clear();
+            for (int i = 0; i < count; i++) {
+                int source = frontier.get(i);
+                int x = source % width;
+                int z = source / width;
+                if (x > 0 && !visited[source - 1]) add(source, source - 1);
+                if (x + 1 < width && !visited[source + 1]) add(source, source + 1);
+                if (z > 0 && !visited[source - width]) add(source, source - width);
+                if (z + 1 < height && !visited[source + width]) add(source, source + width);
+            }
+            Arrays.fill(depths, 0, size, -1);
+        }
+
+        private void add(int source, int target) {
+            if (size == targets.length) {
+                sources = Arrays.copyOf(sources, size * 2);
+                targets = Arrays.copyOf(targets, size * 2);
+                next = Arrays.copyOf(next, size * 2);
+                depths = new double[size * 2];
+            }
+            int prior = tail.put(target, size);
+            if (prior < 0) first.add(size);
+            else next[prior] = size;
+            next[size] = -1;
+            sources[size] = source;
+            targets[size++] = target;
+        }
+
+        void sample(int group) {
+            int i = first.getInt(group);
+            int target = targets[i];
+            int x = minX + target % width * 3;
+            int z = minZ + target / width * 3;
+            double ground = sampler.groundHeight(x, z);
+            if (!(ground < level)) {
+                depths[i] = 0;
+                return;
+            }
+            for (int edge = i; edge >= 0; edge = next[edge]) {
+                int dx = sources[edge] % width - target % width;
+                int dz = sources[edge] / width - target / width;
+                if (sampler.groundHeight(x + dx * 2, z + dz * 2) >= level
+                        || sampler.groundHeight(x + dx, z + dz) >= level) continue;
+                depths[edge] = level - ground;
+                return;
+            }
+        }
+    }
 }

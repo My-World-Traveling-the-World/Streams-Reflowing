@@ -26,6 +26,66 @@ class FineLakeRefinerTest {
         assertTrue(lake.covers(96, 96));
     }
 
+    @Test void highBankStopsSamplingAndPreservesMaskAndStatistics() {
+        var terrain = bowl(96, 96, 25);
+        var grid = grid(terrain);
+        var cells = cells(grid, 96, 96, 25);
+        var oldCalls = new java.util.concurrent.atomic.LongAdder();
+        var newCalls = new java.util.concurrent.atomic.LongAdder();
+        double[] before = new double[2], after = new double[2];
+        var old = FrozenFineLakeRefiner.refine(cells, 60, (x, z) -> {
+            oldCalls.increment();
+            return terrain.groundHeight(x, z);
+        }, grid, DOMAIN, 0, before, new boolean[grid.size()], new long[8]);
+        var lake = FineLakeRefiner.refine(cells, 60, (x, z) -> {
+            newCalls.increment();
+            return terrain.groundHeight(x, z);
+        }, grid, DOMAIN, 0, after, new TouchedCellMask(grid.size()), new long[8]);
+        assertNotNull(lake);
+        assertArrayEquals(old.mask(), lake.mask());
+        assertArrayEquals(before, after);
+        System.out.println("FineLake groundHeight calls before=" + oldCalls.sum() + " after=" + newCalls.sum());
+        assertTrue(newCalls.sum() < 841, "同列多条入口仍在重复取高");
+    }
+
+    @Test void blockedFirstApproachDoesNotSealOtherSidesOfAShoreCell() {
+        var base = bowl(96, 96, 31);
+        var grid = grid(base);
+        var cells = cells(grid, 96, 96, 24);
+        // 散布在三格步距中间的细脊只截住一条来向，目标低地仍能从另一侧进水。
+        int accepted = 0;
+        for (int offset = 0; offset < 11; offset++) {
+            int phase = offset;
+            TerrainSampler ridges = (x, z) -> (x + z * 7 + phase) % 11 == 0 ? 74 : base.groundHeight(x, z);
+            if (compare(cells, 60, ridges, grid, 0) != null) accepted++;
+        }
+        assertTrue(accepted > 0);
+    }
+
+    @Test void clippedOrLeakingSeedSkipsExactHeightButEnclosedSeedRetainsSpill() throws Exception {
+        var terrain = bowl(96, 96, 31);
+        var grid = grid(terrain);
+        var stage = NetworkTracer.class.getDeclaredMethod("a", LowResGrid.class, TerrainSampler.class,
+                List.class, int.class);
+        stage.setAccessible(true);
+        var calls = new java.util.concurrent.atomic.LongAdder();
+        TerrainSampler counted = (x, z) -> {
+            calls.increment();
+            return terrain.height(x, z);
+        };
+        var edge = grid.idx(0, 1);
+        assertNull(stage.invoke(null, grid, counted, List.of(edge), edge));
+        var center = cells(grid, 96, 96, 6).getFirst();
+        assertNull(stage.invoke(null, grid, counted, List.of(center), edge));
+        assertEquals(0, calls.sum());
+        var basin = stage.invoke(null, grid, counted, List.of(center), center);
+        assertNotNull(basin);
+        var spill = basin.getClass().getDeclaredMethod("spill");
+        spill.setAccessible(true);
+        assertEquals(75.0, spill.invoke(basin));
+        assertTrue(calls.sum() > 0);
+    }
+
     @Test void dryAndDomainBorderRejectIdentically() {
         TerrainSampler dry = (x, z) -> 70;
         var grid = grid(dry);

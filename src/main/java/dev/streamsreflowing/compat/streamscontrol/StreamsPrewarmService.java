@@ -111,7 +111,7 @@ public final class StreamsPrewarmService {
         WorldState state = STATES.computeIfAbsent(level, ignored -> new WorldState());
         if (!state.startup.begin()) return;
         try {
-            state.startupWork.initialize();
+            long started = state.startupWork.initialize();
             StreamsPrewarmConfig config = StreamsPrewarmConfig.reload();
             if (!config.enabled() || config.startupRadiusChunks() <= 0) {
                 state.startup.disabled();
@@ -134,6 +134,7 @@ public final class StreamsPrewarmService {
             // （saves/<world>/streamsreflowing/<dim>/r.<cx>.<cz>.srn），这里把它们读回内存，
             // 既计入 alreadyReady，也不再进入第二段的 build —— 第二次进同一存档就是 0 次构建。
             // 在磁盘缓存探测前点亮卡片，缓存全命中仍能看到真实等待。
+            long cacheStarted = System.nanoTime();
             state.startupWork.beginCache(plates.size(), config.startupPlateWorkers());
             int[] states = primePlateStates(context, plates, executor, state.startupWork);
             int ready = 0;
@@ -157,7 +158,7 @@ public final class StreamsPrewarmService {
                     context.plateScale());
             // 阶段切换保留会话起点，命中缓存也计入已就绪板块。
             state.startupWork.progress(plates.size(), alreadyReady, config.startupPlateWorkers());
-            long started = System.nanoTime();
+            long buildStarted = System.nanoTime();
             int progressStep = Math.max(1, plates.size() / 10);
             List<CompletableFuture<Void>> futures = new ArrayList<>(missing.size());
             for (PlateRef plate : missing) {
@@ -177,14 +178,19 @@ public final class StreamsPrewarmService {
                     futures.toArray(new CompletableFuture[0]));
             state.startup.completeWhen(combined.whenComplete((ignored, failure) -> {
                 state.startupWork.finish(failure == null);
+                long elapsed = elapsedMillis(started);
+                long initialization = (cacheStarted - started) / 1_000_000L;
+                long beforeBuild = (buildStarted - started) / 1_000_000L;
+                LOGGER.info("[SR-STARTUP-PHASES] initMs={} cacheMs={} buildMs={} totalMs={} success={}",
+                        initialization, beforeBuild - initialization, elapsed - beforeBuild, elapsed, failure == null);
                 if (failure == null) {
                     LOGGER.info("Streams startup prewarm complete: radius={} chunks, plates={}, "
                                     + "alreadyReady={}, restoredFromDisk={}, built={}, elapsedMs={}.",
                             config.startupRadiusChunks(), plates.size(), alreadyReady, restored,
-                            missing.size(), elapsedMillis(started));
+                            missing.size(), elapsed);
                 } else {
                     LOGGER.warn("Streams startup prewarm finished with an error after {} ms",
-                            elapsedMillis(started), unwrap(failure));
+                            elapsed, unwrap(failure));
                 }
             }));
         } catch (Throwable failure) {
@@ -602,7 +608,7 @@ public final class StreamsPrewarmService {
     }
 
     private static long elapsedMillis(long started) {
-        return Math.round((System.nanoTime() - started) / 1_000_000.0D);
+        return (System.nanoTime() - started) / 1_000_000L;
     }
 
     private static Throwable unwrap(Throwable failure) {

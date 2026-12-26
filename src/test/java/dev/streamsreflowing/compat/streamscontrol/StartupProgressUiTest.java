@@ -123,6 +123,18 @@ class StartupProgressUiTest {
         assertEquals(120, LoadingCardLayout.fit(854, 480, 280, 8).bandHeight());
     }
 
+    @Test void startupClockSpansInitializationCacheAndFullyCachedCompletion() {
+        var work = new RiverStartupSession(() -> {}, () -> {});
+        long started = work.initialize();
+        work.enter();
+        work.beginCache(1, 1);
+        work.cacheChecked();
+        work.progress(1, 1, 1);
+        assertEquals(started, work.initialize());
+        work.finish(true);
+        assertEquals(1, StreamsStartupProgress.snapshot().completedPlates());
+    }
+
     @Test void productionPublishesCacheBeforeProbeAndDoesNotCountFailedBuild() throws Exception {
         var service = Files.readString(Path.of("src/main/java/dev/streamsreflowing/compat/streamscontrol/StreamsPrewarmService.java"));
         int start = service.indexOf("state.startupWork.beginCache(");

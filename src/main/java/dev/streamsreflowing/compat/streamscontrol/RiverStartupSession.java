@@ -13,6 +13,7 @@ final class RiverStartupSession {
     private final Set<CompletableFuture<Void>> tasks = new HashSet<>();
     private boolean entered;
     private boolean initialized;
+    private long startedNanos;
     private boolean closed;
     private boolean finished;
     private int completed;
@@ -22,11 +23,13 @@ final class RiverStartupSession {
         this.releaseMode = releaseMode;
     }
 
-    synchronized void initialize() {
+    synchronized long initialize() {
         if (closed || finished) throw new IllegalStateException("河流预热会话已经结束");
-        if (initialized) return;
-        initialized = true;
-        StreamsStartupProgress.initialize(this);
+        if (!initialized) {
+            startedNanos = StreamsStartupProgress.initialize(this);
+            initialized = true;
+        }
+        return startedNanos;
     }
 
     synchronized void enter() {
