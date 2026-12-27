@@ -24,7 +24,7 @@ final class SingleLevelSamples implements TerrainSampler {
     private int probeRounds;
     private int nextProbe;
     private long firstClaim, queuedNanos, runNanos;
-    private boolean escaped;
+    private volatile boolean escaped;
 
     SingleLevelSamples(TerrainSampler terrain) {
         this.terrain = terrain;
@@ -69,27 +69,21 @@ final class SingleLevelSamples implements TerrainSampler {
             top = Math.min(top, row);
             bottom = Math.max(bottom, row);
         }
-        // 从最外排垂直向外直走，其他起点至少多走一步。若能走通，原队列必先从
-        // 同一方向检查这些目标和中间两列。遇已访问格、高岸或细脊即停，不跨越障碍。
+        // 从最外排垂直向外直走。第一步已访问的方向必定立即折返，给下一条岸线留出名额。
         var paths = new ArrayList<Path>(MAX_LINES);
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
-            if (col == left) add(paths, limit, window, col, row, -1, 0);
-            if (col == right) add(paths, limit, window, col, row, 1, 0);
-            if (row == top) add(paths, limit, window, col, row, 0, -1);
-            if (row == bottom) add(paths, limit, window, col, row, 0, 1);
+            if (col == left && !visited[cell - 1]) add(paths, limit, window, col, row, -1, 0);
+            if (col == right && !visited[cell + 1]) add(paths, limit, window, col, row, 1, 0);
+            if (row == top && !visited[cell - window.width()]) add(paths, limit, window, col, row, 0, -1);
+            if (row == bottom && !visited[cell + window.width()]) add(paths, limit, window, col, row, 0, 1);
             if (paths.size() == limit) break;
         }
         if (paths.isEmpty()) return false;
         probeRounds++;
         nextProbe = waves + 3 * MAX_STEPS;
-        LowResGrid.parallelFor(paths.size(), i -> paths.get(i).follow(visited, window, level));
-        for (Path path : paths) {
-            if (path.escaped) {
-                escaped = true;
-                return true;
-            }
-        }
+        LowResGrid.parallelForUneven(paths.size(), i -> paths.get(i).follow(visited, window, level), waves > MAX_STEPS);
+        if (escaped) return true;
         // 工作线程各写自己的短路径，整批结束后归并，每轮至多另留 288 列。
         if (known == null) known = new ColumnCache(3 * MAX_STEPS * paths.size() * 2);
         for (Path path : paths) {
@@ -109,7 +103,6 @@ final class SingleLevelSamples implements TerrainSampler {
         private final long[] keys = new long[3 * MAX_STEPS];
         private final double[] heights = new double[3 * MAX_STEPS];
         private int size;
-        private boolean escaped;
 
         Path(int col, int row, int dx, int dz) {
             this.col = col;
@@ -133,6 +126,8 @@ final class SingleLevelSamples implements TerrainSampler {
         }
 
         private boolean wet(int x, int z, int level) {
+            // 任一路确认连续过水至边界即可拒绝整盆。其余线路在下一次取高前停下，仍等本批全部归还。
+            if (escaped) return false;
             double ground = height(x, z);
             // 哨兵及异常高度交给常规洪泛判定，不作为提前拒绝的证据。
             if (!usable(ground)) return false;

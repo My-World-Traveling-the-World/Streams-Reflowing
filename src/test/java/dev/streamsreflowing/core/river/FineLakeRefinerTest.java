@@ -275,6 +275,44 @@ class FineLakeRefinerTest {
         assertEquals(4, counts.peakTargets);
     }
 
+    @Test void visitedShoreDoesNotSpendTheOnlyProbeOnAClosedPath() {
+        var window = new FineLakeRefiner.Window(64, 64, 25, 25, DOMAIN, 0);
+        int closed = 11 * window.width() + 2;
+        int open = closed + window.width();
+        boolean[] visited = new boolean[window.width() * window.height()];
+        visited[closed] = visited[open] = true;
+        visited[closed - 1] = visited[open + 1] = true;
+        var samples = new SingleLevelSamples((x, z) -> 42);
+        // 四个待采目标只有一条试探线。首个来向已封，第二排向西仍能连续过水。
+        assertTrue(samples.leaks(List.of(closed, open), 4, visited, window, 60));
+        var counts = new LakeLevelTrials.Counts();
+        samples.report(counts);
+        assertEquals(6, counts.groundRequests);
+        assertEquals(1, counts.earlyLeaks);
+    }
+
+    @Test void firstCertifiedOutletStopsTheRemainingProbes() throws Exception {
+        TerrainSampler wet = (x, z) -> 42;
+        var grid = grid(wet);
+        grid.overrideHeight(grid.idx(grid.nx / 2, grid.nz / 2), 40);
+        var pool = cells(grid, 96, 96, 31);
+        var probeReads = new java.util.concurrent.atomic.LongAdder();
+        var terrain = new CachingTerrainSampler((x, z) -> {
+            // 窗口边界距中心 66 格，最后 8 步（24 格）只有外泄试探能到达。
+            if (Math.max(Math.abs(x - 96), Math.abs(z - 96)) > 42) probeReads.increment();
+            return 42;
+        }, 262144);
+        var counts = new LakeLevelTrials.Counts();
+        // 从采样线程进入时子任务串行，精确核对首条贯通后还会派出多少次地形计算。
+        var task = new java.util.concurrent.FutureTask<>(() -> FineLakeRefiner.refineSingleLevel(
+                pool, 60, terrain, grid, DOMAIN, 0, new double[2],
+                new TouchedCellMask(grid.size()), new long[8], counts));
+        new Thread(task, "streamsreflowing-sampler-test").start();
+        assertNull(task.get());
+        assertEquals(1, counts.earlyLeaks);
+        assertEquals(24, probeReads.sum());
+    }
+
     @Test void unevenShorelineSchedulesEveryTargetExactlyOnce() {
         for (int size : new int[]{0, 1, 7, 512, 2670}) {
             var calls = new java.util.concurrent.atomic.AtomicIntegerArray(size);
