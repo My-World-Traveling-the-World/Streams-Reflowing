@@ -283,6 +283,45 @@ class FineLakeRefinerTest {
         }
     }
 
+    @Test void longFloodCanCertifyANewOutletAfterItsFirstPathHitsARidge() {
+        var window = new FineLakeRefiner.Window(64, 64, 17, 17, DOMAIN, 0);
+        boolean[] visited = new boolean[17 * 17];
+        var samples = new SingleLevelSamples((x, z) -> x == 68 && z == 88 ? 60 : 42);
+        int blocked = 8 * 17 + 2;
+        visited[blocked] = true;
+        assertFalse(samples.leaks(List.of(blocked), 4, visited, window, 60));
+        int outlet = 9 * 17 + 2;
+        visited[outlet] = true;
+        for (int wave = 2; wave < 25; wave++) {
+            assertFalse(samples.leaks(List.of(outlet), 4, visited, window, 60));
+        }
+        assertTrue(samples.leaks(List.of(outlet), 4, visited, window, 60));
+        assertEquals(60, samples.height(68, 88));
+        var counts = new LakeLevelTrials.Counts();
+        samples.report(counts);
+        assertEquals(2, counts.probeRounds);
+        assertEquals(1, counts.earlyLeaks);
+        assertEquals(1, counts.reusedColumns);
+    }
+
+    @Test void startupFloodSchedulesAllTargetsAfterNarrowAndEmptyWaves() throws Exception {
+        var samples = new SingleLevelSamples((x, z) -> 42);
+        for (int i = 0; i < 12; i++) samples.leaks(List.of(), 0, null, null, 60);
+        var calls = new java.util.concurrent.atomic.AtomicIntegerArray(2670);
+        var task = new java.util.concurrent.FutureTask<Void>(() -> {
+            samples.sampleWave(0, calls::incrementAndGet);
+            samples.sampleWave(1, calls::incrementAndGet);
+            samples.sampleWave(calls.length() - 1, i -> calls.incrementAndGet(i + 1));
+            return null;
+        });
+        new Thread(task, "Streams-Startup-Prewarm-test").start();
+        task.get();
+        for (int i = 0; i < calls.length(); i++) assertEquals(1, calls.get(i));
+        var counts = new LakeLevelTrials.Counts();
+        samples.report(counts);
+        assertTrue(counts.waveQueueNanos >= 0 && counts.waveRunNanos >= 0);
+    }
+
     @Test void sentinelColumnsCannotCertifyAnEarlyLeak() {
         var grid = grid((x, z) -> 42);
         var pool = cells(grid, 96, 96, 31);

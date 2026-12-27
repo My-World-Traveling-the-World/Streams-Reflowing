@@ -186,7 +186,8 @@ final class FineLakeRefiner {
                 timings[7] += System.nanoTime() - started;
                 return null;
             }
-            LowResGrid.parallelForUneven(edges.first.size(), edges::sample);
+            if (single == null) LowResGrid.parallelForUneven(edges.first.size(), edges::sample);
+            else single.sampleWave(edges.first.size(), edges::sample);
             timings[7] += System.nanoTime() - started;
             if (single != null) edges.rememberBlocked(single);
             for (int i = 0; i < edges.size; i++) {

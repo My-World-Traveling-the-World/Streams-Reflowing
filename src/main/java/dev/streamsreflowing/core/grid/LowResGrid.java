@@ -392,6 +392,10 @@ public final class LowResGrid {
     }
 
     private static void a(int n, RowBand rowBand) {
+        runBands(n, rowBand, false);
+    }
+
+    private static void runBands(int n, RowBand rowBand, boolean longFlood) {
         int n2;
         if (n <= 0) {
             return;
@@ -421,7 +425,10 @@ public final class LowResGrid {
             return;
         }
         n2 = LowResGrid.a();
-        long l = i.get()[0];
+        // 开局长洪泛每一圈都依赖上一圈。让这些短任务先于下一批整板行带取数，
+        // 仍由原池限流；进世界后的玩家距离优先级和后台预取顺序照旧。
+        long l = longFlood && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
+                ? -1L : i.get()[0];
         if (n2 == 0) {
             LowResGrid.a(c);
         }
@@ -471,17 +478,21 @@ public final class LowResGrid {
 
     /** 同一圈的高岸只查一次，过水要继续查两列，任务耗时差异大。空闲采样者逐组领取，仍在本圈全部完成后提交。 */
     public static void parallelForUneven(int groups, IntConsumer sample) {
+        parallelForUneven(groups, sample, false);
+    }
+
+    public static void parallelForUneven(int groups, IntConsumer sample, boolean longFlood) {
         int workers = Math.min(groups, samplerWidth());
-        if (workers <= 1 || groups <= workers) {
+        if (workers <= 1) {
             parallelFor(groups, sample);
             return;
         }
         AtomicInteger next = new AtomicInteger();
-        LowResGrid.a(workers, (from, to) -> {
+        runBands(workers, (from, to) -> {
             for (int group = next.getAndIncrement(); group < groups; group = next.getAndIncrement()) {
                 sample.accept(group);
             }
-        });
+        }, longFlood);
     }
 
     public int worldX(int n) {

@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.LongAdder;
 
-/** 单水位洪泛只提前检查一批临近边界的直线，失败的探路结果交还原队列复用。 */
+/** 单水位洪泛从已达水面试探出界通道，未贯通的列交还原队列复用。 */
 final class SingleLevelSamples implements TerrainSampler {
     private static final int MAX_LINES = 12;
     private static final int MAX_STEPS = 8;
@@ -21,7 +21,9 @@ final class SingleLevelSamples implements TerrainSampler {
     private int waves;
     private int peakTargets;
     private boolean borderReached;
-    private boolean checked;
+    private int probeRounds;
+    private int nextProbe;
+    private long firstClaim, queuedNanos, runNanos;
     private boolean escaped;
 
     SingleLevelSamples(TerrainSampler terrain) {
@@ -55,7 +57,8 @@ final class SingleLevelSamples implements TerrainSampler {
     boolean leaks(List<Integer> frontier, int targets, boolean[] visited, FineLakeRefiner.Window window, int level) {
         waves++;
         peakTargets = Math.max(peakTargets, targets);
-        if (checked || targets < 4) return false;
+        // 湖岸可能绕过一段山脊才接近真正的出口。短洪泛只试一次，长洪泛隔一段再从新岸线取证。
+        if (waves < nextProbe || probeRounds >= 3 || targets < 4) return false;
         // 小湖和狭窄出口按实际宽度分配试探线。每圈四个目标最多派出一条。
         int limit = Math.min(MAX_LINES, targets / 4);
         int left = window.width(), right = -1, top = window.height(), bottom = -1;
@@ -78,7 +81,8 @@ final class SingleLevelSamples implements TerrainSampler {
             if (paths.size() == limit) break;
         }
         if (paths.isEmpty()) return false;
-        checked = true;
+        probeRounds++;
+        nextProbe = waves + 3 * MAX_STEPS;
         LowResGrid.parallelFor(paths.size(), i -> paths.get(i).follow(visited, window, level));
         for (Path path : paths) {
             if (path.escaped) {
@@ -86,7 +90,7 @@ final class SingleLevelSamples implements TerrainSampler {
                 return true;
             }
         }
-        // 工作线程各写自己的短路径，整批结束后归并，探路至多另留 288 列。
+        // 工作线程各写自己的短路径，整批结束后归并，每轮至多另留 288 列。
         if (known == null) known = new ColumnCache(3 * MAX_STEPS * paths.size() * 2);
         for (Path path : paths) {
             for (int i = 0; i < path.size; i++) known.put(path.keys[i], path.heights[i]);
@@ -140,14 +144,29 @@ final class SingleLevelSamples implements TerrainSampler {
 
     void reachedBorder() { borderReached = true; }
 
+    /** 组零由首个领工线程领取，整圈归并后再读计时。运行时间含等待最慢目标返回。 */
+    void sampleWave(int groups, java.util.function.IntConsumer sample) {
+        if (groups == 0) return;
+        long submitted = System.nanoTime();
+        LowResGrid.parallelForUneven(groups, group -> {
+            if (group == 0) firstClaim = System.nanoTime();
+            sample.accept(group);
+        }, waves > MAX_STEPS);
+        queuedNanos += firstClaim - submitted;
+        runNanos += System.nanoTime() - firstClaim;
+    }
+
     void report(LakeLevelTrials.Counts counts) {
+        counts.waveQueueNanos += queuedNanos;
+        counts.waveRunNanos += runNanos;
         counts.waves += waves;
         counts.peakTargets = Math.max(counts.peakTargets, peakTargets);
         if (borderReached) counts.borderLeaks++;
         counts.singleFloods++;
         counts.groundRequests += requests.sum();
         counts.reusedColumns += hits.sum();
-        if (checked) counts.leakChecks++;
+        if (probeRounds != 0) counts.leakChecks++;
+        counts.probeRounds += probeRounds;
         if (escaped) counts.earlyLeaks++;
     }
 }
