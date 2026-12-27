@@ -1,0 +1,141 @@
+package dev.streamsreflowing.core.river;
+
+import dev.streamsreflowing.core.ColumnCache;
+import dev.streamsreflowing.core.ColumnKey;
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.grid.LowResGrid;
+import dev.streamsreflowing.core.terrain.TerrainSampler;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.LongAdder;
+
+/** 单水位洪泛只提前检查一批临近边界的直线，失败的探路结果交还原队列复用。 */
+final class SingleLevelSamples implements TerrainSampler {
+    private static final int MAX_LINES = 12;
+    private static final int MAX_STEPS = 8;
+    private static final int MAX_BLOCKED = 256;
+    private final TerrainSampler terrain;
+    private final LongAdder requests = new LongAdder();
+    private final LongAdder hits = new LongAdder();
+    private ColumnCache known;
+    private boolean checked;
+    private boolean escaped;
+
+    SingleLevelSamples(TerrainSampler terrain) {
+        this.terrain = terrain;
+    }
+
+    @Override public double height(int x, int z) {
+        if (known != null) {
+            double value = known.get(ColumnKey.of(x, z), Double.NaN);
+            if (!Double.isNaN(value)) {
+                hits.increment();
+                return value;
+            }
+        }
+        requests.increment();
+        return terrain.groundHeight(x, z);
+    }
+
+    // 只在建板线程、两轮采样之间写缓存，工作线程并行只读。
+    void rememberBlocked(int x, int z, double ground) {
+        if (!usable(ground)) return;
+        if (known == null) known = new ColumnCache(32);
+        if (known.size() < MAX_BLOCKED) known.put(ColumnKey.of(x, z), ground);
+    }
+
+    private static boolean usable(double ground) {
+        return Double.isFinite(ground) && ground != RiverEngine.OCEAN_SKIP_HEIGHT
+                && ground != RiverEngine.RIVER_SKIP_HEIGHT;
+    }
+
+    boolean leaks(List<Integer> frontier, int targets, boolean[] visited, FineLakeRefiner.Window window, int level) {
+        if (checked || targets < 4 * MAX_LINES) return false;
+        int left = window.width(), right = -1, top = window.height(), bottom = -1;
+        for (int cell : frontier) {
+            int col = cell % window.width(), row = cell / window.width();
+            left = Math.min(left, col);
+            right = Math.max(right, col);
+            top = Math.min(top, row);
+            bottom = Math.max(bottom, row);
+        }
+        // 从最外排垂直向外直走，其他起点至少多走一步。若能走通，原队列必先从
+        // 同一方向检查这些目标和中间两列。遇已访问格、高岸或细脊即停，不跨越障碍。
+        var paths = new ArrayList<Path>(MAX_LINES);
+        for (int cell : frontier) {
+            int col = cell % window.width(), row = cell / window.width();
+            if (col == left) add(paths, window, col, row, -1, 0);
+            if (col == right) add(paths, window, col, row, 1, 0);
+            if (row == top) add(paths, window, col, row, 0, -1);
+            if (row == bottom) add(paths, window, col, row, 0, 1);
+            if (paths.size() == MAX_LINES) break;
+        }
+        if (paths.isEmpty()) return false;
+        checked = true;
+        LowResGrid.parallelFor(paths.size(), i -> paths.get(i).follow(visited, window, level));
+        for (Path path : paths) {
+            if (path.escaped) {
+                escaped = true;
+                return true;
+            }
+        }
+        // 工作线程各写自己的短路径，整批结束后归并，探路至多另留 288 列。
+        if (known == null) known = new ColumnCache(3 * MAX_STEPS * paths.size() * 2);
+        for (Path path : paths) {
+            for (int i = 0; i < path.size; i++) known.put(path.keys[i], path.heights[i]);
+        }
+        return false;
+    }
+
+    private void add(List<Path> paths, FineLakeRefiner.Window window, int col, int row, int dx, int dz) {
+        if (paths.size() < MAX_LINES && window.atBorder(col + MAX_STEPS * dx, row + MAX_STEPS * dz)) {
+            paths.add(new Path(col, row, dx, dz));
+        }
+    }
+
+    private final class Path {
+        private final int col, row, dx, dz;
+        private final long[] keys = new long[3 * MAX_STEPS];
+        private final double[] heights = new double[3 * MAX_STEPS];
+        private int size;
+        private boolean escaped;
+
+        Path(int col, int row, int dx, int dz) {
+            this.col = col;
+            this.row = row;
+            this.dx = dx;
+            this.dz = dz;
+        }
+
+        void follow(boolean[] visited, FineLakeRefiner.Window window, int level) {
+            for (int step = 1; step <= MAX_STEPS; step++) {
+                int nextCol = col + step * dx, nextRow = row + step * dz;
+                if (visited[nextRow * window.width() + nextCol]) return;
+                int x = window.minX() + 3 * nextCol, z = window.minZ() + 3 * nextRow;
+                if (!wet(x, z, level) || !wet(x - 2 * dx, z - 2 * dz, level)
+                        || !wet(x - dx, z - dz, level)) return;
+                if (window.atBorder(nextCol, nextRow)) {
+                    escaped = true;
+                    return;
+                }
+            }
+        }
+
+        private boolean wet(int x, int z, int level) {
+            double ground = height(x, z);
+            // 哨兵及异常高度交给常规洪泛判定，不作为提前拒绝的证据。
+            if (!usable(ground)) return false;
+            keys[size] = ColumnKey.of(x, z);
+            heights[size++] = ground;
+            return ground < level;
+        }
+    }
+
+    void report(LakeLevelTrials.Counts counts) {
+        counts.singleFloods++;
+        counts.groundRequests += requests.sum();
+        counts.reusedColumns += hits.sum();
+        if (checked) counts.leakChecks++;
+        if (escaped) counts.earlyLeaks++;
+    }
+}

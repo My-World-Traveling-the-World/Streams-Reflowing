@@ -15,6 +15,48 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 驱动真实会话租约与计数器，覆盖缓存探测、失败和旧世界迟到回调。 */
 class StartupProgressUiTest {
+    @Test void panelKeepsCacheChecksSeparateFromReadinessAndUsesTheCurrentSession() {
+        var session = session();
+        var config = new StreamsPrewarmConfig(true, true, false, 92, 8, 1, 20, 11, 1, 3, 140);
+        StreamsStartupProgress.configure(session, config);
+        session.beginCache(3, 3);
+        session.cacheChecked(RiverEngine.PLATE_RESTORED);
+        session.cacheChecked(RiverEngine.PLATE_MISSING);
+        var cache = StreamsStartupProgress.snapshot();
+        var panel = RiverLoadingPanel.from(cache);
+        assertEquals(RiverLoadingPanel.text("check"), panel.heading());
+        assertEquals(RiverLoadingPanel.text("remaining", "1"), panel.secondary());
+        assertEquals(RiverLoadingPanel.text("cpu", "92"), RiverLoadingPanel.sampling(cache).value());
+        session.cacheChecked(RiverEngine.PLATE_MISSING);
+        session.progress(3, 1, 3);
+        var building = StreamsStartupProgress.snapshot();
+        assertEquals(RiverLoadingPanel.text("remaining", "2"), RiverLoadingPanel.from(building).secondary());
+        assertEquals(RiverLoadingPanel.text("active", 0, 3, 11), RiverLoadingPanel.workers(building).value());
+        session.buildPlate(new PlateKey(-2, 4), () -> {
+            assertEquals(RiverLoadingPanel.text("longest"), RiverLoadingPanel.from(StreamsStartupProgress.snapshot()).second().label());
+            return PlateSource.Result.BUILT;
+        });
+        session.finish(false);
+        assertEquals(RiverLoadingPanel.text("buildFail"), RiverLoadingPanel.from(StreamsStartupProgress.snapshot()).heading());
+        var next = session();
+        StreamsStartupProgress.configure(session, config);
+        assertNull(StreamsStartupProgress.snapshot().config());
+        next.failAndClose();
+        assertEquals(RiverLoadingPanel.text("initFail"), RiverLoadingPanel.from(StreamsStartupProgress.snapshot()).heading());
+    }
+
+    @Test void stoppedAndUninitializedSessionsNeverReportCacheTime() {
+        var first = session();
+        first.failAndClose();
+        var failed = StreamsStartupProgress.snapshot();
+        assertEquals(failed.elapsedMillis(), failed.initMillis());
+        assertEquals(0L, failed.cacheMillis());
+        StreamsStartupProgress.clear();
+        var idle = StreamsStartupProgress.snapshot();
+        assertEquals(0L, idle.initMillis());
+        assertEquals(0L, idle.cacheMillis());
+    }
+
     @AfterEach void clear() { StreamsStartupProgress.clear(); }
     private RiverStartupSession session() { var s = new RiverStartupSession(() -> {}, () -> {}); s.enter(); return s; }
 
@@ -258,11 +300,7 @@ class StartupProgressUiTest {
         assertTrue(service.contains("preparePlate(plate.key(), PlateSource.STARTUP)"));
         assertTrue(service.contains("state.startupWork.failAndClose();"));
         var renderer = Files.readString(Path.of("src/main/java/dev/streamsreflowing/compat/streamscontrol/client/StreamsLoadingProgressRenderer.java"));
-        assertTrue(renderer.contains("case CACHE_CHECK ->"));
-        assertTrue(renderer.contains("case FAILED ->"));
-        assertTrue(renderer.contains("snapshot.slowestPlate()"));
-        assertTrue(renderer.contains("snapshot.restoredPlates(), snapshot.builtPlates(), snapshot.sharedPlates()"));
-        assertFalse(renderer.contains("snapshot.percent() + \"%\""));
+        assertTrue(renderer.contains("RiverLoadingPanel.from(snapshot)"));
         assertTrue(renderer.contains("LoadingCardLayout.fit("));
         assertTrue(renderer.contains("graphics.pose().scale(layout.scale(), layout.scale(), 1F)"));
     }

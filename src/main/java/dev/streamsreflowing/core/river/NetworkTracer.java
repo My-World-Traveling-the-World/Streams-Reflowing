@@ -610,7 +610,9 @@ public final class NetworkTracer {
                         ++n60;
                         l7 += (long)var105_246.size();
                         long l21 = System.nanoTime();
-                        lake = NetworkTracer.a(var105_246, object2, terrainSampler, lowResGrid, plateDomain, streamsConfig.borderMargin(), dArray2, blArrayCellScratch);
+                        // 单水位失败后整盆丢弃，只有成湖才会消费水深和掩码。
+                        lake = FineLakeRefiner.refineSingleLevel(var105_246, object2, terrainSampler, lowResGrid,
+                                plateDomain, streamsConfig.borderMargin(), dArray2, blArrayCellScratch, lArray, levelCounts);
                         lArray[5] = lArray[5] + (System.nanoTime() - l21);
                     }
                 }
@@ -694,10 +696,11 @@ public final class NetworkTracer {
             long l14 = lArray[2] + lArray[3] + lArray[4] + lArray[5];
             Constants.LOG.info("[SR-LAKESTEP] plate {}: probes {} ms, redetect {} ms, poolAt {} ms, flood {} ms (fine sampling {} ms of it), other {} ms of {} ms total", plateDomain.key(), lArray[2] / 1000000L, lArray[3] / 1000000L, lArray[4] / 1000000L, lArray[5] / 1000000L, lArray[7] / 1000000L, (l13 - l6 - l14) / 1000000L, (l13 - l6) / 1000000L);
             Constants.LOG.info("[SR-LAKE-REUSE] plate={} fullWindowColumns={} exactRequests={} trials={} "
-                            + "reusedShapes={} reusedColumns={} groundRequests={}",
+                            + "reusedShapes={} reusedColumns={} groundRequests={} singleFloods={} leakChecks={} earlyLeaks={}",
                     plateDomain.key(), levelCounts.fullWindowColumns, levelCounts.exactRequests,
                     levelCounts.trials, levelCounts.reusedShapes,
-                    levelCounts.reusedColumns, levelCounts.groundRequests);
+                    levelCounts.reusedColumns, levelCounts.groundRequests, levelCounts.singleFloods,
+                    levelCounts.leakChecks, levelCounts.earlyLeaks);
         }
         d = d13 * 16.0;
         boolean[] blArray8 = new boolean[n30];
@@ -2236,11 +2239,6 @@ public final class NetworkTracer {
             }
         }
         return d6;
-    }
-
-    private static Lake a(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid, PlateDomain plateDomain, double d, double[] dArray, TouchedCellMask blArrayScratch) {
-        // 只搬算法边界，调用方、共享掩码和诊断归属保持原样。
-        return FineLakeRefiner.refine(list, n4, terrainSampler, lowResGrid, plateDomain, d, dArray, blArrayScratch, X.get());
     }
 
     private static boolean a(Lake lake, double d) {

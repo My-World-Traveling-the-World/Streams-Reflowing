@@ -15,6 +15,9 @@ public final class StreamsStartupProgress {
     private static Stage stage = Stage.FINISHED;
     private static Stage failureStage = Stage.FINISHED;
     private static long endedAtNanos;
+    private static StreamsPrewarmConfig startupConfig;
+    private static long cacheStartedNanos;
+    private static long buildStartedNanos;
     private static int checked;
     private static int failedPlates;
     private static int restoredPlates;
@@ -43,6 +46,11 @@ public final class StreamsStartupProgress {
         return started;
     }
 
+    /** 使用本轮实际调度的配置。加载配置前和中途失败时允许缺少这些参数。 */
+    static synchronized void configure(Object session, StreamsPrewarmConfig config) {
+        if (owner == session && stage == Stage.INITIALIZING) startupConfig = config;
+    }
+
     public static synchronized void begin(int totalPlates, int alreadyReadyPlates, int buildWorkers) {
         var session = new Object();
         initialize(session);
@@ -52,6 +60,7 @@ public final class StreamsStartupProgress {
     static synchronized void begin(Object session, int totalPlates, int alreadyReadyPlates, int buildWorkers) {
         if (owner != session) return;
         stage = Stage.BUILDING;
+        buildStartedNanos = System.nanoTime();
         endedAtNanos = 0L;
         failureStage = Stage.FINISHED;
         failedPlates = 0;
@@ -69,6 +78,8 @@ public final class StreamsStartupProgress {
         begin(session, total, 0, workers);
         checked = 0;
         stage = Stage.CACHE_CHECK;
+        cacheStartedNanos = buildStartedNanos;
+        buildStartedNanos = 0L;
         ACTIVE.set(true);
     }
 
@@ -139,6 +150,9 @@ public final class StreamsStartupProgress {
 
     public static synchronized void clear() {
         owner = null;
+        startupConfig = null;
+        cacheStartedNanos = 0L;
+        buildStartedNanos = 0L;
         stage = Stage.FINISHED;
         failureStage = Stage.FINISHED;
         endedAtNanos = 0L;
@@ -176,15 +190,22 @@ public final class StreamsStartupProgress {
         var slowest = BUILDING.firstEntry();
         long buildingMillis = slowest == null ? 0L
                 : TimeUnit.NANOSECONDS.toMillis(Math.max(0L, now - slowest.getValue()));
+        long buildStart = buildStartedNanos == 0L ? now : buildStartedNanos;
+        // 初始化中断或直接开建时没有缓存阶段。清空会话后所有用时均归零。
+        long cacheStart = cacheStartedNanos == 0L ? buildStart : cacheStartedNanos;
+        long initMillis = startedAt == 0L ? 0L : TimeUnit.NANOSECONDS.toMillis(cacheStart - startedAt);
         return new Snapshot(ACTIVE.get(), total, completed, ALREADY_READY_PLATES.get(),
                 BUILD_WORKERS.get(), elapsedMillis, stage, checked, failedPlates, failureStage, ACTIVE_WORKERS.get(),
-                restoredPlates, builtPlates, slowest == null ? null : slowest.getKey(), buildingMillis);
+                restoredPlates, builtPlates, slowest == null ? null : slowest.getKey(), buildingMillis,
+                startupConfig, initMillis,
+                TimeUnit.NANOSECONDS.toMillis(buildStart - cacheStart));
     }
 
     public record Snapshot(boolean active, int totalPlates, int completedPlates,
                            int alreadyReadyPlates, int buildWorkers, long elapsedMillis,
                            Stage stage, int checkedPlates, int failedPlates, Stage failureStage, int activeWorkers,
-                           int restoredPlates, int builtPlates, PlateKey slowestPlate, long slowestMillis) {
+                           int restoredPlates, int builtPlates, PlateKey slowestPlate, long slowestMillis,
+                           StreamsPrewarmConfig config, long initMillis, long cacheMillis) {
         public int sharedPlates() {
             return Math.max(0, completedPlates - restoredPlates - builtPlates);
         }

@@ -121,6 +121,7 @@ public final class StreamsPrewarmService {
             }
             // 对外只交付本轮真实请求的半径，不能把加载后修改的 UI 数值冒充已预热范围。
             state.macroRadiusBlocks = config.startupRadiusChunks() * 16;
+            StreamsStartupProgress.configure(state.startupWork, config);
             state.startupWork.enter();
             EngineContext context = context(level);
             if (context == null) {

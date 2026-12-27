@@ -32,6 +32,16 @@ final class FineLakeRefiner {
         return refine(list, n4, terrainSampler, lowResGrid, plateDomain, d, dArray, scratch, timings, null);
     }
 
+    /** 单水位只在成湖时使用水深。多水位还要重放失败统计，仍走完整的原序洪泛。 */
+    static Lake refineSingleLevel(List<Integer> cells, int level, TerrainSampler terrain, LowResGrid grid,
+                                  PlateDomain domain, double margin, double[] stats, TouchedCellMask scratch,
+                                  long[] timings, LakeLevelTrials.Counts counts) {
+        var samples = new SingleLevelSamples(terrain);
+        Lake lake = refine(cells, level, samples, grid, domain, margin, stats, scratch, timings);
+        samples.report(counts);
+        return lake;
+    }
+
     static Lake refine(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid,
                        PlateDomain plateDomain, double d, double[] dArray, TouchedCellMask scratch,
                        long[] timings, DoubleArrayList wetHeights) {
@@ -163,13 +173,22 @@ final class FineLakeRefiner {
         // 会把高岸后面不会参与洪泛的山体也送入精采。并行取高，仍按原队列顺序落掩码。
         int budget = Math.max(4096, 4 * list.size() * (lowResGrid.spacing / 3 + 1) * (lowResGrid.spacing / 3 + 1));
         var next = new ArrayList<Integer>();
-        var edges = new FloodEdges(n22, n142, n13, n12, terrainSampler, n4);
+        var window = new Window(n22, n142, n13, n12, plateDomain, d);
+        var edges = new FloodEdges(window, terrainSampler, n4);
+        var single = terrainSampler instanceof SingleLevelSamples samples ? samples : null;
         while (!frontier.isEmpty()) {
             int count = Math.min(budget, frontier.size());
+            // 连当前一圈都处理不完时，单水位已经必定失败。
+            if (single != null && count < frontier.size()) return null;
             edges.collect(frontier, count, blArray2);
             long started = System.nanoTime();
+            if (single != null && single.leaks(frontier, edges.first.size(), blArray2, window, n4)) {
+                timings[7] += System.nanoTime() - started;
+                return null;
+            }
             LowResGrid.parallelFor(edges.first.size(), edges::sample);
             timings[7] += System.nanoTime() - started;
+            if (single != null) edges.rememberBlocked(single);
             for (int i = 0; i < edges.size; i++) {
                 int target = edges.targets[i];
                 double depth = n4 - edges.heights[i];
@@ -178,12 +197,10 @@ final class FineLakeRefiner {
                 if (depth == 0) continue;
                 int col = target % n13;
                 int row = target / n13;
-                int x = n22 + col * 3;
-                int z = n142 + row * 3;
-                if (!plateDomain.contains(x, z) || plateDomain.borderDistance(x, z) < d
-                        || col == 0 || col == n13 - 1 || row == 0 || row == n12 - 1) {
+                if (window.atBorder(col, row)) {
                     if (Boolean.getBoolean("streamsreflowing.caldiag")) {
-                        Constants.LOG.info("[SR-FINEFLOOD] border at {},{} level={} fill={}", x, z, n4, list.size());
+                        Constants.LOG.info("[SR-FINEFLOOD] border at {},{} level={} fill={}",
+                                n22 + col * 3, n142 + row * 3, n4, list.size());
                     }
                     return null;
                 }
@@ -210,6 +227,15 @@ final class FineLakeRefiner {
         return new Lake(n4, 0, 3, n22, n142, n13, n12, lArray);
     }
 
+    record Window(int minX, int minZ, int width, int height, PlateDomain domain, double margin) {
+        boolean atBorder(int col, int row) {
+            if (col <= 0 || col >= width - 1 || row <= 0 || row >= height - 1) return true;
+            int x = minX + col * 3;
+            int z = minZ + row * 3;
+            return !domain.contains(x, z) || domain.borderDistance(x, z) < margin;
+        }
+    }
+
     /** 每轮复用同一组边。高岸可以封列，边上有脊只能封当前来向。 */
     private static final class FloodEdges {
         private final int minX, minZ, width, height, level;
@@ -221,13 +247,14 @@ final class FineLakeRefiner {
         private final Int2IntOpenHashMap tail = new Int2IntOpenHashMap();
         private int[] next = new int[128];
         private double[] heights = new double[128];
+        private double[] blocked = new double[128];
         private int size;
 
-        FloodEdges(int minX, int minZ, int width, int height, TerrainSampler sampler, int level) {
-            this.minX = minX;
-            this.minZ = minZ;
-            this.width = width;
-            this.height = height;
+        FloodEdges(Window window, TerrainSampler sampler, int level) {
+            this.minX = window.minX;
+            this.minZ = window.minZ;
+            this.width = window.width;
+            this.height = window.height;
             this.sampler = sampler;
             this.level = level;
             tail.defaultReturnValue(-1);
@@ -256,6 +283,7 @@ final class FineLakeRefiner {
                 targets = Arrays.copyOf(targets, size * 2);
                 next = Arrays.copyOf(next, size * 2);
                 heights = new double[size * 2];
+                blocked = new double[size * 2];
             }
             int prior = tail.put(target, size);
             if (prior < 0) first.add(size);
@@ -266,6 +294,7 @@ final class FineLakeRefiner {
         }
 
         void sample(int group) {
+            blocked[group] = Double.NaN;
             int i = first.getInt(group);
             int target = targets[i];
             int x = minX + target % width * 3;
@@ -282,6 +311,16 @@ final class FineLakeRefiner {
                         || sampler.groundHeight(x + dx, z + dz) >= level) continue;
                 heights[edge] = ground;
                 return;
+            }
+            blocked[group] = ground;
+        }
+
+        /** 一圈的来向均有脊时，只保留低地高度。下一圈仍可从其他方向试水。 */
+        void rememberBlocked(SingleLevelSamples samples) {
+            for (int group = 0; group < first.size(); group++) {
+                if (Double.isNaN(blocked[group])) continue;
+                int target = targets[first.getInt(group)];
+                samples.rememberBlocked(minX + target % width * 3, minZ + target / width * 3, blocked[group]);
             }
         }
     }

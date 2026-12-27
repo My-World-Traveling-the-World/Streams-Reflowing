@@ -55,12 +55,19 @@ class FineLakeRefinerTest {
         var cells = cells(grid, 96, 96, 24);
         // 散布在三格步距中间的细脊只截住一条来向，目标低地仍能从另一侧进水。
         int accepted = 0;
+        var counts = new LakeLevelTrials.Counts();
         for (int offset = 0; offset < 11; offset++) {
             int phase = offset;
             TerrainSampler ridges = (x, z) -> (x + z * 7 + phase) % 11 == 0 ? 74 : base.groundHeight(x, z);
-            if (compare(cells, 60, ridges, grid, 0) != null) accepted++;
+            var expected = compare(cells, 60, ridges, grid, 0);
+            var actual = FineLakeRefiner.refineSingleLevel(cells, 60, ridges, grid, DOMAIN, 0,
+                    new double[2], new TouchedCellMask(grid.size()), new long[8], counts);
+            compareLake(expected, actual);
+            if (actual != null) accepted++;
         }
         assertTrue(accepted > 0);
+        assertEquals(0, counts.leakChecks);
+        assertTrue(counts.reusedColumns > 0, "细脊挡住首个来向后，下一圈应复用目标列");
     }
 
     @Test void repeatedLevelsReplayExactDepthsAndMeasureTheUnderlyingCacheSeparately() {
@@ -190,17 +197,117 @@ class FineLakeRefinerTest {
         assertEquals(20, succeeded);
     }
 
-    @Test void productionTracerDelegatesTheRealFineStage() throws Exception {
-        // 直接走生产私有入口，防止只测迁出组件却漏掉正式接线。
-        var sampler = bowl(96, 96, 25);
-        var grid = grid(sampler);
-        var stage = NetworkTracer.class.getDeclaredMethod("a", List.class, int.class, TerrainSampler.class,
-                LowResGrid.class, PlateDomain.class, double.class, double[].class, TouchedCellMask.class);
-        stage.setAccessible(true);
-        Lake actual = (Lake) stage.invoke(null, cells(grid, 96, 96, 25), 60, sampler, grid, DOMAIN, 0,
-                new double[2], new TouchedCellMask(grid.size()));
-        assertNotNull(actual);
+    @Test void productionTracerDelegatesTheRealFineStage() {
+        // 从整板入口进入单水位分支，检查精采三格掩码确实进入最终河网。
+        TerrainSampler sampler = (x, z) -> (x - 96) * (x - 96) + (z - 96) * (z - 96) < 25 * 25
+                ? 67 : 63 + (x + z) / 8.0;
+        var config = StreamsConfig.defaults(12, 1, 192, 0, 0)
+                .withMinRiverAccumulation(2).withLakeArea(96, 60_000);
+        var network = NetworkTracer.build(DOMAIN, sampler, (x, y, z) -> 1, config, 17);
+        assertEquals(1, network.lakes().size());
+        Lake actual = network.lakes().getFirst();
+        assertEquals(3, actual.spacing());
         assertTrue(actual.covers(96, 96));
+    }
+
+    @Test void confirmedOutflowCutsOffWideFloodEvenWithTheEngineCache() {
+        TerrainSampler wet = (x, z) -> 42;
+        var grid = grid(wet);
+        var pool = cells(grid, 96, 96, 31);
+        for (int capacity : new int[]{0, 262144}) {
+            var before = new CachingTerrainSampler(wet, capacity);
+            var after = new CachingTerrainSampler(wet, capacity);
+            var counts = new LakeLevelTrials.Counts();
+            assertNull(FineLakeRefiner.refine(pool, 60, before, grid, DOMAIN, 0,
+                    new double[2], new TouchedCellMask(grid.size()), new long[8]));
+            assertNull(FineLakeRefiner.refineSingleLevel(pool, 60, after, grid, DOMAIN, 0,
+                    new double[2], new TouchedCellMask(grid.size()), new long[8], counts));
+            assertEquals(1, counts.singleFloods);
+            assertEquals(1, counts.earlyLeaks);
+            assertEquals(counts.groundRequests, after.stats().computations() + after.stats().cacheHits());
+            assertTrue(after.stats().computations() < before.stats().computations() * 3 / 4);
+            System.out.printf("Single-level leak capacity=%d computations=%d -> %d%n", capacity,
+                    before.stats().computations(), after.stats().computations());
+        }
+    }
+
+    @Test void singleLevelFloodChecksThePlateEdgeAndNegativeWorldCoordinates() {
+        // 与实测板宽、板号及粗格数一致的合成盆。向南先碰到板界。
+        var domain = new PlateDomain(new PlateLattice(17, 512, 0), new PlateKey(4, -2));
+        TerrainSampler wet = (x, z) -> 42;
+        var grid = new LowResGrid(domain, wet, StreamsConfig.defaults(24, 1, 512, 0, 0));
+        var pool = new ArrayList<Integer>();
+        for (int row = -2; row <= 2; row++) {
+            for (int col = -3; col <= 3; col++) {
+                if (Math.abs(row) == 2 && Math.abs(col) == 3) continue;
+                pool.add(grid.idx(21 + col, 28 + row));
+            }
+        }
+        grid.overrideHeight(grid.idx(21, 28), 40);
+        assertEquals(31, pool.size());
+        var before = new CachingTerrainSampler(wet, 262144);
+        var after = new CachingTerrainSampler(wet, 262144);
+        var counts = new LakeLevelTrials.Counts();
+        assertNull(FineLakeRefiner.refine(pool, 60, before, grid, domain, 4,
+                new double[2], new TouchedCellMask(grid.size()), new long[8]));
+        assertNull(FineLakeRefiner.refineSingleLevel(pool, 60, after, grid, domain, 4,
+                new double[2], new TouchedCellMask(grid.size()), new long[8], counts));
+        assertEquals(1, counts.earlyLeaks);
+        assertTrue(after.stats().computations() < before.stats().computations());
+        System.out.printf("Synthetic 31-cell plate (4,-2) computations=%d -> %d%n",
+                before.stats().computations(), after.stats().computations());
+    }
+
+    @Test void sentinelColumnsCannotCertifyAnEarlyLeak() {
+        var grid = grid((x, z) -> 42);
+        var pool = cells(grid, 96, 96, 31);
+        for (double sentinel : new double[]{Double.NaN, -1000, -1001}) {
+            TerrainSampler terrain = (x, z) -> {
+                int distance = Math.max(Math.abs(x - 96), Math.abs(z - 96));
+                if (distance >= 54) return 72;
+                return distance >= 45 ? sentinel : 44;
+            };
+            var counts = new LakeLevelTrials.Counts();
+            double[] expectedStats = {7, 3}, actualStats = {7, 3};
+            var expected = FineLakeRefiner.refine(pool, 60, terrain, grid, DOMAIN, 0,
+                    expectedStats, new TouchedCellMask(grid.size()), new long[8]);
+            var actual = FineLakeRefiner.refineSingleLevel(pool, 60, terrain, grid, DOMAIN, 0,
+                    actualStats, new TouchedCellMask(grid.size()), new long[8], counts);
+            assertNotNull(expected);
+            compareLake(expected, actual);
+            assertArrayEquals(expectedStats, actualStats);
+            assertEquals(1, counts.leakChecks);
+            assertEquals(0, counts.earlyLeaks);
+        }
+    }
+
+    @Test void blockedOutflowKeepsOtherEntrancesAndReusesTheProbedColumns() {
+        var grid = grid((x, z) -> 42);
+        var pool = cells(grid, 96, 96, 31);
+        // 临界水位的细脊只占三格步距的中间一列，目标低地仍允许从侧方进入。
+        var counts = new LakeLevelTrials.Counts();
+        for (int offset = 0; offset < 6; offset++) {
+            int ridge = 143 + offset;
+            TerrainSampler terrain = (x, z) -> {
+                if (x == ridge && z % 9 != 0) return 60;
+                if (Math.abs(x - 96) > 54 || Math.abs(z - 96) > 54) return 72;
+                return 44 + (x + z * 7) % 23 / 27.0;
+            };
+            var before = new CachingTerrainSampler(terrain, 0);
+            var after = new CachingTerrainSampler(terrain, 0);
+            double[] expectedStats = {7, 3}, actualStats = {7, 3};
+            Lake expected = FineLakeRefiner.refine(pool, 60, before, grid, DOMAIN, 0,
+                    expectedStats, new TouchedCellMask(grid.size()), new long[8]);
+            Lake actual = FineLakeRefiner.refineSingleLevel(pool, 60, after, grid, DOMAIN, 0,
+                    actualStats, new TouchedCellMask(grid.size()), new long[8], counts);
+            assertNotNull(expected);
+            compareLake(expected, actual);
+            assertArrayEquals(expectedStats, actualStats);
+            assertTrue(after.stats().computations() <= before.stats().computations());
+        }
+        assertEquals(6, counts.leakChecks);
+        assertEquals(0, counts.earlyLeaks);
+        assertTrue(counts.reusedColumns > 0);
     }
 
     static LowResGrid grid(TerrainSampler sampler) {

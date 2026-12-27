@@ -1,7 +1,7 @@
 package dev.streamsreflowing.compat.streamscontrol.client;
 
 import dev.streamsreflowing.fabric.StreamsConfigFabric;
-import java.util.Locale;
+import dev.streamsreflowing.compat.streamscontrol.RiverLoadingPanel;
 import dev.streamsreflowing.compat.streamscontrol.StreamsStartupProgress;
 import dev.streamsreflowing.compat.streamscontrol.LoadingCardLayout;
 import dev.streamsreflowing.compat.streamscontrol.RiverLoadingBand;
@@ -18,7 +18,8 @@ public final class StreamsLoadingProgressRenderer {
     private static final int CARD_BORDER = 0xFF404B5A;
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
     private static final int TEXT_SECONDARY = 0xFFB7C0CC;
-    private static final int TEXT_MUTED = 0xFF8D97A6;
+    private static final int TEXT_MUTED = 0xFFA3B0C2;
+    private static final int ACCENT = 0xFFF0E6CC;
     private static final int THEME = 0xFF4CC2E8;          // 青色
     private static final int STEP_DONE = 0xFF7FD07F;
     // 使用不透明底色遮住原版居中百分比，避免卡片内同时透出两个进度数字。
@@ -43,7 +44,7 @@ public final class StreamsLoadingProgressRenderer {
         int screenWidth = minecraft.getWindow().getGuiScaledWidth();
         int screenHeight = minecraft.getWindow().getGuiScaledHeight();
         // 三模组各自拥有布局和测试，避免为显示进度添加运行期互相依赖。
-        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 280, 2);
+        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 360, 6);
         int width = layout.width();
         int innerWidth = width - PADDING * 2;
         int bandHeight = layout.bandHeight();
@@ -67,13 +68,13 @@ public final class StreamsLoadingProgressRenderer {
         graphics.fill(right - 1, top, right, bottom, CARD_BORDER);
 
         // 已用时间包含初始化和查缓存，河段亮度只对应实际就绪数量。
-        drawDot(graphics, x + 3, y + 4, 3, THEME);
+        int accent = snapshot.stage() == StreamsStartupProgress.Stage.FAILED ? 0xFFF18B8B : ACCENT;
+        drawDot(graphics, x + 3, y + 4, 3, snapshot.stage() == StreamsStartupProgress.Stage.FAILED ? accent : THEME);
         Component title = Component.translatable("plaincraft.streams.loading_progress.title");
-        Component elapsed = Component.translatable("plaincraft.streams.loading_progress.elapsed_only",
-                formatDuration(snapshot.elapsedMillis()));
-        int elapsedX = right - PADDING - font.width(elapsed);
-        drawFitted(graphics, font, title, x + 10, y, elapsedX - x - 14, TEXT_PRIMARY);
-        graphics.drawString(font, elapsed, elapsedX, y, THEME, false);
+        Component status = RiverLoadingPanel.summary(snapshot);
+        int statusX = right - PADDING - font.width(status);
+        drawFitted(graphics, font, title, x + 10, y, statusX - x - 14, TEXT_PRIMARY);
+        graphics.drawString(font, status, statusX, y, accent, false);
 
         y += LINE;
         drawBand(graphics, x, y, innerWidth, bandHeight, snapshot);
@@ -81,38 +82,7 @@ public final class StreamsLoadingProgressRenderer {
         y += bandHeight + 6;
         drawStepper(graphics, x, y, innerWidth, snapshot);
 
-        y += LINE + 4;
-        if (snapshot.totalPlates() > 0) {
-            Component ready = Component.translatable("plaincraft.streams.loading_progress.ready_count",
-                    snapshot.completedPlates(), snapshot.totalPlates());
-            drawFitted(graphics, font, ready, x, y, innerWidth, TEXT_PRIMARY);
-            y += LINE;
-        }
-        Component status = switch (snapshot.stage()) {
-            case INITIALIZING -> Component.translatable("plaincraft.streams.loading_progress.initializing");
-            case CACHE_CHECK -> Component.translatable("plaincraft.streams.loading_progress.cache_check",
-                    snapshot.checkedPlates(), snapshot.totalPlates());
-            case FAILED -> Component.translatable("plaincraft.streams.loading_progress.failed_phase",
-                    Component.translatable("plaincraft.streams.loading_progress.phase."
-                            + snapshot.failureStage().name().toLowerCase(Locale.ROOT)), snapshot.failedPlates());
-            default -> Component.translatable("plaincraft.streams.loading_progress.workers",
-                    snapshot.activeWorkers(), snapshot.buildWorkers(), snapshot.failedPlates());
-        };
-        drawFitted(graphics, font, status, x, y, innerWidth, TEXT_SECONDARY);
-
-        if (snapshot.totalPlates() > 0) {
-            y += LINE;
-            Component detail = Component.translatable("plaincraft.streams.loading_progress.sources",
-                    snapshot.restoredPlates(), snapshot.builtPlates(), snapshot.sharedPlates());
-            drawFitted(graphics, font, detail, x, y, innerWidth, TEXT_MUTED);
-        }
-        var plate = snapshot.slowestPlate();
-        if (plate != null) {
-            y += LINE + 4;
-            Component slowest = Component.translatable("plaincraft.streams.loading_progress.slowest",
-                    plate.cx(), plate.cz(), formatDuration(snapshot.slowestMillis()));
-            drawFitted(graphics, font, slowest, x, y, innerWidth, THEME);
-        }
+        drawDetails(graphics, font, x, y + LINE + 4, innerWidth, snapshot);
         graphics.flush();
         graphics.pose().popPose();
     }
@@ -272,22 +242,49 @@ public final class StreamsLoadingProgressRenderer {
         graphics.fill(cx - radius + 1, cy + radius - 1, cx + radius - 1, cy + radius, color);
     }
 
-    private static void drawFitted(GuiGraphics graphics, Font font, Component text,
-                                   int x, int y, int maxWidth, int color) {
-        String raw = text.getString();
-        if (font.width(raw) <= maxWidth) {
-            graphics.drawString(font, raw, x, y, color, false);
-            return;
-        }
-        String clipped = font.plainSubstrByWidth(raw, Math.max(0, maxWidth - font.width("...")));
-        graphics.drawString(font, clipped + "...", x, y, color, false);
+    /** 固定七行。缩小过长的单行时保留数字和单位，其他行及上方动画不受影响。 */
+    private static void drawDetails(GuiGraphics graphics, Font font, int x, int y, int width,
+                                    StreamsStartupProgress.Snapshot snapshot) {
+        var panel = RiverLoadingPanel.from(snapshot);
+        int primary = width * 31 / 100;
+        int secondary = width * 71 / 100;
+        int label = 58;
+        int accent = snapshot.stage() == StreamsStartupProgress.Stage.FAILED ? 0xFFF18B8B : ACCENT;
+        drawFitted(graphics, font, panel.heading(), x, y, primary - 5, accent);
+        drawFitted(graphics, font, panel.primary(), x + primary, y, secondary - primary - 5, ACCENT);
+        drawFitted(graphics, font, panel.secondary(), x + secondary, y, width - secondary, ACCENT);
+        Component elapsed = RiverLoadingPanel.text("time");
+        int timeWidth = Math.min(width / 2, font.width(elapsed));
+        drawFitted(graphics, font, elapsed, x, y + 14, timeWidth, TEXT_MUTED);
+        graphics.drawString(font, RiverLoadingPanel.clock(snapshot.elapsedMillis()), x + timeWidth + 8, y + 14, 0xFFD8C9A0, false);
+        drawRow(graphics, font, x, y + 32, width, label, panel.first());
+        drawRow(graphics, font, x, y + 46, width, label, panel.second());
+        graphics.fill(x, y + 60, x + width, y + 61, CARD_BORDER);
+        drawRow(graphics, font, x, y + 67, width, label, RiverLoadingPanel.sampling(snapshot));
+        drawRow(graphics, font, x, y + 80, width, label, RiverLoadingPanel.workers(snapshot));
+        drawFitted(graphics, font, RiverLoadingPanel.text("operation"), x, y + 93, label - 4, accent);
+        drawFitted(graphics, font, panel.operation(), x + label, y + 93, width - label, snapshot.stage() == StreamsStartupProgress.Stage.FAILED ? accent : TEXT_PRIMARY);
     }
 
-    private static String formatDuration(long millis) {
-        long seconds = Math.max(0L, millis / 1000L);
-        if (seconds >= 60L) {
-            return String.format(Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L);
+    private static void drawRow(GuiGraphics graphics, Font font, int x, int y, int width, int label,
+                                RiverLoadingPanel.Row row) {
+        drawFitted(graphics, font, row.label(), x, y, label - 4, TEXT_MUTED);
+        drawFitted(graphics, font, row.value(), x + label, y, width - label, TEXT_SECONDARY);
+    }
+
+    private static void drawFitted(GuiGraphics graphics, Font font, Component text,
+                                   int x, int y, int maxWidth, int color) {
+        if (maxWidth <= 0) return;
+        int measured = font.width(text);
+        if (measured <= maxWidth) {
+            graphics.drawString(font, text, x, y, color, false);
+            return;
         }
-        return seconds + "s";
+        float scale = (float) maxWidth / measured;
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y + (1 - scale) * font.lineHeight / 2, 0);
+        graphics.pose().scale(scale, scale, 1F);
+        graphics.drawString(font, text, 0, 0, color, false);
+        graphics.pose().popPose();
     }
 }
