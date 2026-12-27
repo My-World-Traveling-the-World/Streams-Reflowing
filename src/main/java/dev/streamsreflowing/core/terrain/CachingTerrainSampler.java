@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.LongAdder;
 public final class CachingTerrainSampler implements TerrainSampler {
     private final TerrainSampler delegate;
     private final ColumnCache heights;
+    private final ColumnQuery gridQuery;
     private final ColumnCache surfaces;
     private final ColumnCache grounds;
     private final ColumnCache exactGrounds;
@@ -29,6 +30,7 @@ public final class CachingTerrainSampler implements TerrainSampler {
     public CachingTerrainSampler(TerrainSampler delegate, int capacity, double uncachedHeight) {
         this.delegate = Objects.requireNonNull(delegate);
         heights = new ColumnCache(capacity, uncachedHeight, delegate::height);
+        gridQuery = delegate::sampleGridHeight;
         // 地表查询沿用原有契约，允许缓存其他查询不保留的海洋哨兵。
         surfaces = new ColumnCache(capacity, Double.NaN, delegate::surfaceHeight);
         var sharing = delegate.heightQuerySharing();
@@ -42,6 +44,19 @@ public final class CachingTerrainSampler implements TerrainSampler {
     }
 
     @Override public double height(int x, int z) { return heights.get(x, z); }
+    @Override public double knownGridHeight(int x, int z) {
+        Double cached = heights.values.get(ColumnKey.of(x, z));
+        if (cached == null) return delegate.knownGridHeight(x, z);
+        // 真正的 NaN 仍交给常规缓存读取，只在最终返回结果时记一次命中。
+        if (!cached.isNaN()) hits.increment();
+        return cached;
+    }
+
+    @Override public double sampleGridHeight(int x, int z) {
+        // 预查和执行之间可能已经有邻板完成，仍走同一份缓存与在途认领。
+        return heights.get(x, z, gridQuery);
+    }
+
     @Override public double surfaceHeight(int x, int z) { return surfaces.get(x, z); }
     @Override public double groundHeight(int x, int z) { return grounds.get(x, z); }
     @Override public double groundHeightExact(int x, int z) { return exactGrounds.get(x, z); }
@@ -96,6 +111,10 @@ public final class CachingTerrainSampler implements TerrainSampler {
         }
 
         double get(int x, int z) {
+            return get(x, z, query);
+        }
+
+        double get(int x, int z, ColumnQuery source) {
             long key = ColumnKey.of(x, z);
             Double cached = values.get(key);
             if (cached != null) {
@@ -117,7 +136,7 @@ public final class CachingTerrainSampler implements TerrainSampler {
                 computations.increment();
                 double sampled;
                 try {
-                    sampled = query.sample(x, z);
+                    sampled = source.sample(x, z);
                 } finally {
                     computeNanos.add(System.nanoTime() - started);
                 }

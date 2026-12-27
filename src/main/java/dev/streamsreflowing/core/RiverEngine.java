@@ -34,6 +34,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntConsumer;
 
 public final class RiverEngine {
@@ -208,26 +209,38 @@ public final class RiverEngine {
         if (buildListener == null) {
             return NetworkTracer.build(new PlateDomain(this.i, plateKey), terrainSampler, this.h, this.f, this.e);
         }
-        final int[] nArray = new int[]{0};
-        final int[] nArray2 = new int[]{0};
+        // 掩码复用在建板线程完成，缺列在采样池并发补齐。每个请求只在返回最终高度时计一次。
+        var sampled = new LongAdder();
+        var skipped = new LongAdder();
         TerrainSampler terrainSampler2 = new TerrainSampler(){
 
+            private double record(long started, double value) {
+                SampleTimer.height(started);
+                if (value == OCEAN_SKIP_HEIGHT) skipped.increment();
+                else sampled.increment();
+                return value;
+            }
+
             @Override
-            public double height(int n, int n2) {
-                long l = SampleTimer.start();
-                double d = terrainSampler.height(n, n2);
-                SampleTimer.height(l);
-                if (d == -1000.0) {
-                    nArray2[0] = nArray2[0] + 1;
-                } else {
-                    nArray[0] = nArray[0] + 1;
-                }
-                return d;
+            public double height(int x, int z) {
+                return record(SampleTimer.start(), terrainSampler.height(x, z));
+            }
+
+            @Override
+            public double knownGridHeight(int x, int z) {
+                long started = SampleTimer.start();
+                double value = terrainSampler.knownGridHeight(x, z);
+                return Double.isNaN(value) ? value : record(started, value);
+            }
+
+            @Override
+            public double sampleGridHeight(int x, int z) {
+                return record(SampleTimer.start(), terrainSampler.sampleGridHeight(x, z));
             }
 
             @Override
             public double surfaceHeight(int n, int n2) {
-                nArray[0] = nArray[0] + 1;
+                sampled.increment();
                 long l = SampleTimer.start();
                 double d = terrainSampler.surfaceHeight(n, n2);
                 SampleTimer.height(l);
@@ -235,29 +248,13 @@ public final class RiverEngine {
             }
 
             @Override
-            public double groundHeight(int n, int n2) {
-                long l = SampleTimer.start();
-                double d = terrainSampler.groundHeight(n, n2);
-                SampleTimer.height(l);
-                if (d == -1000.0) {
-                    nArray2[0] = nArray2[0] + 1;
-                } else {
-                    nArray[0] = nArray[0] + 1;
-                }
-                return d;
+            public double groundHeight(int x, int z) {
+                return record(SampleTimer.start(), terrainSampler.groundHeight(x, z));
             }
 
             @Override
-            public double groundHeightExact(int n, int n2) {
-                long l = SampleTimer.start();
-                double d = terrainSampler.groundHeightExact(n, n2);
-                SampleTimer.height(l);
-                if (d == -1000.0) {
-                    nArray2[0] = nArray2[0] + 1;
-                } else {
-                    nArray[0] = nArray[0] + 1;
-                }
-                return d;
+            public double groundHeightExact(int x, int z) {
+                return record(SampleTimer.start(), terrainSampler.groundHeightExact(x, z));
             }
 
             @Override
@@ -321,7 +318,7 @@ public final class RiverEngine {
         if (SampleTimer.ON) {
             Constants.LOG.info("SAMPLETIME plate {} wall {} ms | {}", plateKey, String.format("%,.1f", d), SampleTimer.report());
         }
-        buildListener.onBuilt(plateKey, nArray[0], nArray2[0], d, riverNetwork.segmentCount());
+        buildListener.onBuilt(plateKey, sampled.intValue(), skipped.intValue(), d, riverNetwork.segmentCount());
         return riverNetwork;
     }
 

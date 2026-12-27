@@ -12,6 +12,23 @@ import org.junit.jupiter.api.Test;
 
 /** 验证并发缺样只计算一次，并保留四种查询、失败重试和哨兵的不同契约。 */
 class CachingTerrainSamplerTest {
+    @Test void delayedGridMissSharesNormalHeightAndReleasesFailedClaims() {
+        var calls = new AtomicInteger();
+        var sampler = new CachingTerrainSampler((x, z) -> {
+            if (calls.incrementAndGet() == 1) throw new IllegalStateException("本次精采失败");
+            return 0;
+        }, 8);
+        assertTrue(Double.isNaN(sampler.knownGridHeight(3, -8)));
+        assertThrows(IllegalStateException.class, () -> sampler.sampleGridHeight(3, -8));
+        assertTrue(Double.isNaN(sampler.knownGridHeight(3, -8)));
+        // 角点尚未领工，邻板先在同一位置完成了普通取高。
+        assertEquals(0, sampler.height(3, -8));
+        assertEquals(0, sampler.sampleGridHeight(3, -8));
+        assertEquals(0, sampler.knownGridHeight(3, -8));
+        assertEquals(2, calls.get());
+        assertEquals(2, sampler.hits());
+    }
+
     @Test void concurrentMissesShareOneActualComputation() throws Exception {
         int workers = 8;
         var ready = new CountDownLatch(workers);

@@ -29,6 +29,16 @@ public interface TerrainSampler {
 
     public double height(int var1, int var2);
 
+    /** 粗网格先查已完成列及确定的海洋哨兵。NaN 表示该角点仍需送采样池。 */
+    default double knownGridHeight(int x, int z) {
+        return Double.NaN;
+    }
+
+    /** 只接收同一采样器在 knownGridHeight 中返回 NaN 的角点，沿用普通高度语义。 */
+    default double sampleGridHeight(int x, int z) {
+        return height(x, z);
+    }
+
     /** 由实现显式声明等价查询；默认分表，地表水面查询始终独立。 */
     default HeightQuerySharing heightQuerySharing() {
         return HeightQuerySharing.SEPARATE;

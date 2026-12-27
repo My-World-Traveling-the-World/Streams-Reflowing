@@ -1245,11 +1245,13 @@ public final class NetworkTracer {
                     (assembleStarted - gradesFinished) / 1_000_000L);
         // 每板只记录一次互不重叠的墙钟阶段，链内并行任务另用已有工作量计数。
         Constants.LOG.info("[SR-PLATE-PHASES] plate={} gridFillMs={} routingMs={} chainsAndLakesMs={} "
-                        + "postMs={} assembleMs={} totalMs={} segments={} lakes={}",
+                        + "postMs={} assembleMs={} totalMs={} segments={} lakes={} "
+                        + "gridCpuColumns={} gridOceanColumns={} gridCachedColumns={} gridQueueMs={} gridRunMs={}",
                 plateDomain.key(), (l4 - l3) / 1_000_000L, (l17 - l4) / 1_000_000L,
                 (l18 - l17) / 1_000_000L, (assembleStarted - l18) / 1_000_000L,
                 (finished - assembleStarted) / 1_000_000L, (finished - l3) / 1_000_000L,
-                arrayList7.size(), iterator.size());
+                arrayList7.size(), iterator.size(), lowResGrid.sampledColumns(), lowResGrid.oceanColumns(),
+                lowResGrid.cachedColumns(), lowResGrid.queueMillis(), lowResGrid.runMillis());
         return network;
     }
 

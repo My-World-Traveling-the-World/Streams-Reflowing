@@ -40,6 +40,11 @@ class StreamsGpuContextTest {
             assertTrue(ocean(context, -1, 7));
             assertFalse(ocean(context, 1, 7));
             assertEquals(64, source.height(1, 7));
+            assertEquals(TerrainSampler.OCEAN_SKIP_HEIGHT, wrapped.knownGridHeight(-1, 7));
+            assertTrue(Double.isNaN(wrapped.knownGridHeight(1, 7)));
+            assertEquals(64, wrapped.sampleGridHeight(1, 7));
+            assertEquals(64, wrapped.knownGridHeight(1, 7));
+            assertEquals(1, wrapped.stats().computations());
         } finally {
             StreamsGpuTerrainSampler.close(level);
         }

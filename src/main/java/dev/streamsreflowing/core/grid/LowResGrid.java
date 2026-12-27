@@ -6,7 +6,6 @@ package dev.streamsreflowing.core.grid;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
-import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -33,13 +32,20 @@ public final class LowResGrid {
         thread.setPriority(1);
         return thread;
     });
-    private static final int f = 4096;
+    private static final int PARALLEL_CELLS = 4096;
+    // 不规则板边只给采样池提交有效列，短批次间仍能插入有逐圈依赖的长洪泛。
+    private static final int GRID_BATCHES_PER_WORKER = 4;
     private static final AtomicInteger g = new AtomicInteger();
     private static volatile int[] h = new int[0];
     private static final ThreadLocal<long[]> i = ThreadLocal.withInitial(() -> new long[]{Long.MAX_VALUE});
     private static final double j = 8.0;
     private static final double k = 1.0;
     private long[] l;
+    private int oceanColumns;
+    private int cachedColumns;
+    private int sampledColumns = -1;
+    private long queueNanos;
+    private long runNanos;
 
     public static void setBackgroundThrottle(int n) {
         if (g.get() > 0) {
@@ -142,11 +148,23 @@ public final class LowResGrid {
             this.a(plateDomain, terrainSampler, streamsConfig, n);
         } else if (terrainSampler.batchCapable()) {
             this.a(plateDomain, terrainSampler, streamsConfig);
-        } else if (this.nx * this.nz >= 4096) {
+        } else if (this.nx * this.nz >= PARALLEL_CELLS) {
             this.b(plateDomain, terrainSampler, streamsConfig);
         } else {
             this.a(0, this.nz, plateDomain, terrainSampler, streamsConfig);
         }
+    }
+
+    /** 以下统计只计普通 CPU 粗格，其他路径以 -1 表示未走该分支。 */
+    public int sampledColumns() { return sampledColumns; }
+    public int oceanColumns() { return oceanColumns; }
+    public int cachedColumns() { return cachedColumns; }
+    public long queueMillis() { return TimeUnit.NANOSECONDS.toMillis(queueNanos); }
+    public long runMillis() { return TimeUnit.NANOSECONDS.toMillis(runNanos); }
+
+    private static boolean inside(PlateDomain domain, int x, int z, double margin) {
+        // 到边界的距离非负。零留白时无需再遍历一遍九个种子并开方。
+        return domain.contains(x, z) && (margin <= 0 || domain.borderDistance(x, z) >= margin);
     }
 
     private void a(PlateDomain plateDomain, TerrainSampler terrainSampler, StreamsConfig streamsConfig) {
@@ -161,7 +179,7 @@ public final class LowResGrid {
                 int n3 = this.worldX(n);
                 int n4 = this.worldZ(i);
                 int n5 = this.idx(n, i);
-                this.b[n5] = bl = plateDomain.contains(n3, n4) && plateDomain.borderDistance(n3, n4) >= streamsConfig.borderMargin();
+                this.b[n5] = bl = inside(plateDomain, n3, n4, streamsConfig.borderMargin());
                 if (!bl) continue;
                 nArray[n2] = n3;
                 nArray2[n2] = n4;
@@ -183,7 +201,7 @@ public final class LowResGrid {
                 int n3 = this.worldX(j);
                 int n4 = this.worldZ(i);
                 int n5 = this.idx(j, i);
-                this.b[n5] = bl = plateDomain.contains(n3, n4) && plateDomain.borderDistance(n3, n4) >= streamsConfig.borderMargin();
+                this.b[n5] = bl = inside(plateDomain, n3, n4, streamsConfig.borderMargin());
                 if (!bl) continue;
                 this.a[n5] = terrainSampler.height(n3, n4);
             }
@@ -194,76 +212,94 @@ public final class LowResGrid {
         LowResGrid.a(this.nz, (n, n2) -> this.a(n, n2, plateDomain, terrainSampler, streamsConfig));
     }
 
-    private void a(PlateDomain plateDomain, TerrainSampler terrainSampler, StreamsConfig streamsConfig, int n) {
-        int n2 = Math.floorDiv(this.originX, n) * n;
-        int n3 = Math.floorDiv(this.originZ, n) * n;
-        int n4 = (Math.floorDiv(this.worldX(this.nx - 1), n) * n + n - n2) / n + 1;
-        int n7 = (Math.floorDiv(this.worldZ(this.nz - 1), n) * n + n - n3) / n + 1;
-        double[] dArray = new double[n4 * n7];
-        boolean[] blArray = new boolean[n4 * n7];
-        LowResGrid.a(this.nz, (n5, n6) -> {
-            for (int i = n5; i < n6; ++i) {
-                for (int j = 0; j < this.nx; ++j) {
-                    int wz;
-                    boolean bl;
-                    int n8 = this.worldX(j);
-                    this.b[this.idx((int)j, (int)i)] = bl = plateDomain.contains(n8, wz = this.worldZ(i)) && plateDomain.borderDistance(n8, wz) >= streamsConfig.borderMargin();
-                    if (!bl) continue;
-                    int n9 = (Math.floorDiv(n8, n) * n - n2) / n;
-                    int n10 = (Math.floorDiv(wz, n) * n - n3) / n;
-                    int n11 = n9 + n10 * n4;
-                    blArray[n11] = true;
-                    blArray[n11 + 1] = true;
-                    blArray[n11 + n4] = true;
-                    blArray[n11 + n4 + 1] = true;
-                }
+    private void a(PlateDomain domain, TerrainSampler sampler, StreamsConfig config, int step) {
+        int startX = Math.floorDiv(originX, step) * step;
+        int startZ = Math.floorDiv(originZ, step) * step;
+        int width = (worldX(nx - 1) - startX) / step + 2;
+        int height = (worldZ(nz - 1) - startZ) / step + 2;
+        double[] samples = new double[width * height];
+        boolean[] required = new boolean[samples.length];
+        // 建板线程完成掩码与插值，避免两次在取高长队后面等待纯算术任务。
+        for (int row = 0; row < nz; row++) {
+            int z = worldZ(row);
+            int sampleRow = (z - startZ) / step * width;
+            for (int col = 0; col < nx; col++) {
+                int x = worldX(col);
+                int cell = idx(col, row);
+                if (!inside(domain, x, z, config.borderMargin())) continue;
+                b[cell] = true;
+                int corner = sampleRow + (x - startX) / step;
+                required[corner] = required[corner + 1] = true;
+                required[corner + width] = required[corner + width + 1] = true;
             }
-        });
-        if (terrainSampler.useHybridGridFill()) {
-            this.a(terrainSampler, streamsConfig, n, n2, n3, n4, n7, dArray, blArray);
-        } else if (terrainSampler.batchCapable()) {
-            int n8;
-            int[] nArray = new int[n4 * n7];
-            int[] nArray2 = new int[n4 * n7];
-            int[] nArray3 = new int[n4 * n7];
-            int n9 = 0;
-            for (int i = 0; i < n7; ++i) {
-                n8 = n3 + i * n;
-                for (int j = 0; j < n4; ++j) {
-                    int n10 = j + i * n4;
-                    if (!blArray[n10]) continue;
-                    nArray[n9] = n2 + j * n;
-                    nArray2[n9] = n8;
-                    nArray3[n9] = n10;
-                    ++n9;
-                }
-            }
-            double[] dArray2 = new double[n9];
-            terrainSampler.heightsBatch(nArray, nArray2, dArray2, n9);
-            for (n8 = 0; n8 < n9; ++n8) {
-                dArray[nArray3[n8]] = dArray2[n8];
-            }
+        }
+        if (sampler.useHybridGridFill()) {
+            this.a(sampler, config, step, startX, startZ, width, height, samples, required);
         } else {
-            LowResGrid.a(n7, (n5, n6) -> {
-                for (int i = n5; i < n6; ++i) {
-                    int wu = n3 + i * n;
-                    for (int j = 0; j < n4; ++j) {
-                        int n8 = j + i * n4;
-                        if (!blArray[n8]) continue;
-                        dArray[n8] = terrainSampler.height(n2 + j * n, wu);
+            boolean batch = sampler.batchCapable();
+            int[] columns = new int[required.length];
+            int count = 0;
+            for (int i = 0; i < required.length; i++) {
+                if (!required[i]) continue;
+                // 批采样按原顺序提交全部角点。普通 CPU 路径只让未知的列进入采样池。
+                if (!batch) {
+                    double known = sampler.knownGridHeight(startX + i % width * step, startZ + i / width * step);
+                    if (!Double.isNaN(known)) {
+                        samples[i] = known;
+                        if (known == TerrainSampler.OCEAN_SKIP_HEIGHT) oceanColumns++;
+                        else cachedColumns++;
+                        continue;
                     }
                 }
-            });
-        }
-        LowResGrid.a(this.nz, (n5, n6) -> {
-            for (int i = n5; i < n6; ++i) {
-                for (int j = 0; j < this.nx; ++j) {
-                    int wq = this.idx(j, i);
-                    if (!this.b[wq]) continue;
-                    this.a[wq] = LowResGrid.a(this.worldX(j), this.worldZ(i), n, dArray, n4, n2, n3);
-                }
+                columns[count++] = i;
             }
-        });
+            if (batch) {
+                int[] xs = new int[count];
+                int[] zs = new int[count];
+                double[] values = new double[count];
+                for (int i = 0; i < count; i++) {
+                    xs[i] = startX + columns[i] % width * step;
+                    zs[i] = startZ + columns[i] / width * step;
+                }
+                sampler.heightsBatch(xs, zs, values, count);
+                for (int i = 0; i < count; i++) samples[columns[i]] = values[i];
+            } else {
+                sampleColumns(sampler, step, startX, startZ, width, columns, count, samples);
+            }
+        }
+        for (int row = 0; row < nz; row++) {
+            int offsetZ = worldZ(row) - startZ;
+            int sampleRow = offsetZ / step * width;
+            double fz = (double) (offsetZ % step) / step;
+            for (int col = 0; col < nx; col++) {
+                int cell = idx(col, row);
+                if (!b[cell]) continue;
+                int offsetX = worldX(col) - startX;
+                int corner = sampleRow + offsetX / step;
+                double fx = (double) (offsetX % step) / step;
+                a[cell] = a(samples[corner], samples[corner + 1],
+                        samples[corner + width], samples[corner + width + 1], fx, fz);
+            }
+        }
+    }
+
+    private void sampleColumns(TerrainSampler sampler, int step, int startX, int startZ, int width,
+                               int[] columns, int count, double[] samples) {
+        sampledColumns = count;
+        if (count == 0) return;
+        // 以实际列数分配短批次，避免最后几个采样者独自承担一整行陆地。
+        var firstStart = new AtomicLong();
+        long submitted = System.nanoTime();
+        runBands(count, (from, to) -> {
+            firstStart.compareAndSet(0, System.nanoTime());
+            for (int index = from; index < to; index++) {
+                int corner = columns[index];
+                samples[corner] = sampler.sampleGridHeight(
+                        startX + corner % width * step, startZ + corner / width * step);
+            }
+        }, false, GRID_BATCHES_PER_WORKER);
+        queueNanos = firstStart.get() - submitted;
+        runNanos = System.nanoTime() - firstStart.get();
     }
 
     private void a(TerrainSampler terrainSampler, StreamsConfig streamsConfig, int n, int n2, int n3, int n4, int n7, double[] dArray, boolean[] blArray) {
@@ -374,29 +410,11 @@ public final class LowResGrid {
         return d7 + (d8 - d7) * d6;
     }
 
-    private static double a(int n, int n2, int n3, double[] dArray, int n4, int n5, int n6) {
-        int n7 = Math.floorDiv(n, n3) * n3;
-        int n8 = Math.floorDiv(n2, n3) * n3;
-        double d = (double)(n - n7) / (double)n3;
-        double d2 = (double)(n2 - n8) / (double)n3;
-        int n9 = (n7 - n5) / n3;
-        int n10 = (n8 - n6) / n3;
-        int n11 = n9 + n10 * n4;
-        double d3 = dArray[n11];
-        double d4 = dArray[n11 + 1];
-        double d5 = dArray[n11 + n4];
-        double d6 = dArray[n11 + n4 + 1];
-        double d7 = d3 + (d4 - d3) * d;
-        double d8 = d5 + (d6 - d5) * d;
-        return d7 + (d8 - d7) * d2;
-    }
-
     private static void a(int n, RowBand rowBand) {
-        runBands(n, rowBand, false);
+        runBands(n, rowBand, false, 1);
     }
 
-    private static void runBands(int n, RowBand rowBand, boolean longFlood) {
-        int n2;
+    private static void runBands(int n, RowBand rowBand, boolean longFlood, int batchesPerWorker) {
         if (n <= 0) {
             return;
         }
@@ -407,62 +425,50 @@ public final class LowResGrid {
         // 切分粒度跟随「当前 sampler 池的实际宽度」，不能写死硬件核数常量 c（= cores - 2）。
         // 预热结束后池宽常被压到 1~2，此时若仍切 min(c, n) 份，就是 N 份工作串行挤 1~2 个
         // 线程，白付队列与闩锁开销。上限仍用 c（满宽），下限 1，再按行数 n 收口。
-        int n3 = Math.min(c, Math.min(Math.max(1, LowResGrid.samplerWidth()), n));
-        if (n3 <= 1) {
+        int workers = Math.min(c, Math.min(LowResGrid.samplerWidth(), n));
+        if (workers <= 1) {
             rowBand.run(0, n);
             return;
         }
-        int n4 = (n + n3 - 1) / n3;
-        ArrayList<int[]> arrayList = new ArrayList<int[]>(n3);
-        for (n2 = 0; n2 < n3; ++n2) {
-            int n5 = n2 * n4;
-            int n6 = Math.min(n, n5 + n4);
-            if (n5 >= n6) continue;
-            arrayList.add(new int[]{n5, n6});
-        }
-        if (arrayList.size() <= 1) {
-            rowBand.run(0, n);
-            return;
-        }
-        n2 = LowResGrid.a();
+        int stride = Math.ceilDiv(n, workers * batchesPerWorker);
+        int priority = LowResGrid.a();
         // 开局长洪泛每一圈都依赖上一圈。让这些短任务先于下一批整板行带取数，
         // 仍由原池限流；进世界后的玩家距离优先级和后台预取顺序照旧。
-        long l = longFlood && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
+        long distance = longFlood && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
                 ? -1L : i.get()[0];
-        if (n2 == 0) {
+        if (priority == 0) {
             LowResGrid.a(c);
         }
-        CountDownLatch countDownLatch = new CountDownLatch(arrayList.size());
-        AtomicReference atomicReference = new AtomicReference();
-        try {
-            for (int[] nArray : arrayList) {
-                int n7 = nArray[0];
-                int n8 = nArray[1];
-                e.execute(new PrioritizedTask(n2, l, d.getAndIncrement(), () -> {
-                    try {
-                        rowBand.run(n7, n8);
-                    }
-                    catch (Throwable throwable) {
-                        atomicReference.compareAndSet(null, throwable);
-                    }
-                    finally {
-                        countDownLatch.countDown();
-                    }
-                }));
+        CountDownLatch done = new CountDownLatch(Math.ceilDiv(n, stride));
+        var failure = new AtomicReference<Throwable>();
+        for (int start = 0; start < n; ) {
+            int from = start;
+            int to = from + Math.min(stride, n - from);
+            var task = new PrioritizedTask(priority, distance, d.getAndIncrement(), () -> {
+                try {
+                    rowBand.run(from, to);
+                } catch (Throwable cause) {
+                    failure.compareAndSet(null, cause);
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                e.execute(task);
+            } catch (RejectedExecutionException rejected) {
+                // 只接管未入队的这一段，已入队的列仍要等原任务完成。
+                task.run();
             }
-        }
-        catch (RejectedExecutionException rejectedExecutionException) {
-            rowBand.run(0, n);
-            return;
+            start = to;
         }
         try {
-            countDownLatch.await();
+            done.await();
         }
         catch (InterruptedException interruptedException) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted during parallel terrain sampling", interruptedException);
         }
-        Throwable throwable = (Throwable)atomicReference.get();
+        Throwable throwable = failure.get();
         if (throwable != null) {
             throw new RuntimeException("parallel terrain sampling failed", throwable);
         }
@@ -492,7 +498,7 @@ public final class LowResGrid {
             for (int group = next.getAndIncrement(); group < groups; group = next.getAndIncrement()) {
                 sample.accept(group);
             }
-        }, longFlood);
+        }, longFlood, 1);
     }
 
     public int worldX(int n) {

@@ -288,10 +288,19 @@ public final class StreamsWorldgen {
 
                 @Override
                 public double height(int n, int n2) {
-                    if (this.h && biomeClass.classify(n, n2) == 2) {
-                        return -1000.0;
-                    }
-                    return handle != null ? handle.height(n, n2) : this.i.height(n, n2);
+                    double known = knownGridHeight(n, n2);
+                    return Double.isNaN(known) ? sampleGridHeight(n, n2) : known;
+                }
+
+                @Override
+                public double knownGridHeight(int x, int z) {
+                    // 与原始取高共用海平面分类器，RTF 的河道标记不能代替海洋判定。
+                    return this.h && biomeClass.classify(x, z) == CLASS_OCEAN ? OCEAN_SKIP_HEIGHT : Double.NaN;
+                }
+
+                @Override
+                public double sampleGridHeight(int x, int z) {
+                    return handle != null ? handle.height(x, z) : this.i.height(x, z);
                 }
 
                 @Override

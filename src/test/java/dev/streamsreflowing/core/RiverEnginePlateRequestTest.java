@@ -8,6 +8,8 @@ import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverNetwork;
+import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
+import dev.streamsreflowing.core.terrain.TerrainSampler;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CompletionException;
@@ -15,6 +17,35 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RiverEnginePlateRequestTest {
+    @Test void startupListenerKeepsOceanPrechecksWithoutDispatchingHeightTasks() {
+        var config = StreamsConfig.defaults(24, 1, 512, 48, 0);
+        var checked = new AtomicInteger();
+        var source = new TerrainSampler() {
+            @Override public double height(int x, int z) { return fail("海洋列无需补算"); }
+            @Override public double knownGridHeight(int x, int z) {
+                checked.incrementAndGet();
+                return OCEAN_SKIP_HEIGHT;
+            }
+        };
+        var cache = new CachingTerrainSampler(source, 262144, TerrainSampler.OCEAN_SKIP_HEIGHT);
+        var engine = new RiverEngine(19, config, cache);
+        var skipped = new AtomicInteger();
+        engine.setBuildListener((key, real, ocean, elapsed, segments) -> {
+            assertEquals(0, real);
+            assertEquals(0, segments);
+            skipped.set(ocean);
+        });
+        try {
+            var key = new PlateKey(-2, 3);
+            assertEquals(PlateSource.Result.BUILT, engine.preparePlate(key, PlateSource.STARTUP));
+            assertTrue(checked.get() > 0);
+            assertEquals(checked.get(), skipped.get());
+            assertEquals(0, cache.stats().computations());
+        } finally {
+            engine.close();
+        }
+    }
+
     @Test void queuedDemandYieldsAttributionToTheActualOwnerAndDiskHitsSkipBuilds() {
         var key = new PlateKey(-7, 1);
         var stored = new PlateKey(-7, 2);
