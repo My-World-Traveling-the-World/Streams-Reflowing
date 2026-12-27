@@ -1,5 +1,7 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import java.util.ArrayDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -20,7 +22,7 @@ class RiverStartupSessionTest {
         old.enter(); old.progress(1000, 0, 7); old.close();
         var fresh = session(depth);
         fresh.enter(); fresh.progress(20, 0, 3);
-        assertEquals(-1, old.completedOne());
+        assertEquals(-1, old.buildPlate(new PlateKey(0, 0), () -> fail("旧会话不能启动建板")));
         old.finish(true); old.close();
         var current = StreamsStartupProgress.snapshot();
         assertTrue(current.active());
@@ -37,7 +39,10 @@ class RiverStartupSessionTest {
         var depth = new AtomicInteger();
         var a = session(depth); a.enter(); a.progress(10, 0, 2);
         var b = session(depth); b.enter(); b.progress(30, 7, 3);
-        a.completedOne(); a.finish(false); a.close();
+        a.beginCache(10, 2);
+        a.progress(10, 0, 2);
+        a.buildPlate(new PlateKey(0, 0), () -> PlateSource.Result.BUILT);
+        a.finish(false); a.close();
         assertTrue(StreamsStartupProgress.isActive());
         assertEquals(7, StreamsStartupProgress.snapshot().completedPlates());
         assertEquals(30, StreamsStartupProgress.snapshot().totalPlates());

@@ -333,6 +333,7 @@ public final class NetworkTracer {
         boolean bl2 = Boolean.getBoolean("streamsreflowing.caldiag") || O;
         long[] lArray = X.get();
         Arrays.fill(lArray, 0L);
+        var levelCounts = new LakeLevelTrials.Counts();
         Iterator iterator5 = arrayList.iterator();
         while (iterator5.hasNext()) {
             double d21;
@@ -560,7 +561,7 @@ public final class NetworkTracer {
                     dArray2 = new double[2];
                     if (bl) {
                         long l20 = System.nanoTime();
-                        LocalBasin localBasin = NetworkTracer.a(lowResGrid, terrainSampler, var105_246, n18);
+                        LocalBasin localBasin = detectBasin(lowResGrid, terrainSampler, var105_246, n18, levelCounts);
                         lArray[3] = lArray[3] + (System.nanoTime() - l20);
                         if (localBasin == null) {
                             ++n61;
@@ -571,6 +572,8 @@ public final class NetworkTracer {
                         n74 = (int)Math.floor(localBasin.floor());
                         n72 = (int)Math.floor(localBasin.spill()) - 2 - n12;
                         ++n60;
+                        var levels = new LakeLevelTrials(terrainSampler, lowResGrid, plateDomain,
+                                streamsConfig.borderMargin(), blArrayCellScratch, lArray, levelCounts);
                         for (n73 = n72; n73 > n74 && n73 > n72 - 4; --n73) {
                             int object10;
                             long l9 = System.nanoTime();
@@ -580,7 +583,7 @@ public final class NetworkTracer {
                             dArray2[0] = 0.0;
                             dArray2[1] = 0.0;
                             long l10 = System.nanoTime();
-                            Lake lake2 = NetworkTracer.a(list, n73, terrainSampler, lowResGrid, plateDomain, streamsConfig.borderMargin(), dArray2, blArrayCellScratch);
+                            Lake lake2 = levels.refine(list, n73, dArray2);
                             lArray[5] = lArray[5] + (System.nanoTime() - l10);
                             if (lake2 == null) continue;
                             for (int object11 = object10 = Math.max(n74 + 1, n73 - 2); object11 <= n73; ++object11) {
@@ -591,7 +594,7 @@ public final class NetworkTracer {
                                 // 较低水位可能洪泛失败。原水位的掩码和水深统计必须一起保留。
                                 double[] trialStats = object11 == n73 ? dArray2 : new double[2];
                                 long l12 = System.nanoTime();
-                                Lake lake3 = object11 == n73 ? lake2 : NetworkTracer.a(list2, object11, terrainSampler, lowResGrid, plateDomain, streamsConfig.borderMargin(), trialStats, blArrayCellScratch);
+                                Lake lake3 = object11 == n73 ? lake2 : levels.refine(list2, object11, trialStats);
                                 lArray[5] = lArray[5] + (System.nanoTime() - l12);
                                 if (lake3 == null) continue;
                                 dArray2 = trialStats;
@@ -690,6 +693,11 @@ public final class NetworkTracer {
             Constants.LOG.info("[SR-LAKES] plate {}: basins {} oversize {} depthGated {} qualified {} thinned {} fineFloods {} ({} coarse cells, {} rejected) built {}", plateDomain.key(), n54, n55, n58, n56, n57, n60, l7, n61, iterator.size());
             long l14 = lArray[2] + lArray[3] + lArray[4] + lArray[5];
             Constants.LOG.info("[SR-LAKESTEP] plate {}: probes {} ms, redetect {} ms, poolAt {} ms, flood {} ms (fine sampling {} ms of it), other {} ms of {} ms total", plateDomain.key(), lArray[2] / 1000000L, lArray[3] / 1000000L, lArray[4] / 1000000L, lArray[5] / 1000000L, lArray[7] / 1000000L, (l13 - l6 - l14) / 1000000L, (l13 - l6) / 1000000L);
+            Constants.LOG.info("[SR-LAKE-REUSE] plate={} fullWindowColumns={} exactRequests={} trials={} "
+                            + "reusedShapes={} reusedColumns={} groundRequests={}",
+                    plateDomain.key(), levelCounts.fullWindowColumns, levelCounts.exactRequests,
+                    levelCounts.trials, levelCounts.reusedShapes,
+                    levelCounts.reusedColumns, levelCounts.groundRequests);
         }
         d = d13 * 16.0;
         boolean[] blArray8 = new boolean[n30];
@@ -2139,131 +2147,64 @@ public final class NetworkTracer {
         return false;
     }
 
-    private static LocalBasin a(LowResGrid lowResGrid, TerrainSampler terrainSampler, List<Integer> list, int n) {
-        int n2;
-        int n3;
-        int n5;
-        int n6;
-        int n7;
-        int n8;
-        int n9;
-        int n10;
-        int n11;
-        int n12;
-        int n132;
-        int n14 = Integer.MAX_VALUE;
-        int n15 = Integer.MIN_VALUE;
-        int n16 = Integer.MAX_VALUE;
-        int n17 = Integer.MIN_VALUE;
-        for (int n133 : list) {
-            n14 = Math.min(n14, lowResGrid.gi(n133));
-            n15 = Math.max(n15, lowResGrid.gi(n133));
-            n16 = Math.min(n16, lowResGrid.gj(n133));
-            n17 = Math.max(n17, lowResGrid.gj(n133));
+    private static LocalBasin detectBasin(LowResGrid grid, TerrainSampler sampler, List<Integer> cells, int seed,
+                                          LakeLevelTrials.Counts counts) {
+        int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
+        int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE;
+        for (int cell : cells) {
+            left = Math.min(left, grid.gi(cell) - 8);
+            right = Math.max(right, grid.gi(cell) + 8);
+            top = Math.min(top, grid.gj(cell) - 8);
+            bottom = Math.max(bottom, grid.gj(cell) + 8);
         }
-        n16 -= 8;
-        n17 += 8;
-        if ((n15 += 8) - (n14 -= 8) + 1 > 32) {
-            int n18 = n14 + n15 >> 1;
-            n14 = n18 - 16;
-            n15 = n18 + 15;
+        if (right - left + 1 > 32) {
+            int center = (left + right) >> 1;
+            left = center - 16;
+            right = center + 15;
         }
-        if (n17 - n16 + 1 > 32) {
-            int n19 = n16 + n17 >> 1;
-            n16 = n19 - 16;
-            n17 = n19 + 15;
+        if (bottom - top + 1 > 32) {
+            int center = (top + bottom) >> 1;
+            top = center - 16;
+            bottom = center + 15;
         }
-        int n20 = n15 - n14 + 1;
-        n132 = n17 - n16 + 1;
+        int width = right - left + 1, height = bottom - top + 1;
         // 裁剪后种子落在窗口外，或它自己就是外泄边界时，回填高度至多等于原地面。
-        // 与下方八邻域外泄判定一致，省去整窗精采和堆排序。
-        int seedX = lowResGrid.gi(n);
-        int seedZ = lowResGrid.gj(n);
-        if (seedX <= n14 || seedX >= n15 || seedZ <= n16 || seedZ >= n17
-                || !lowResGrid.valid(seedX - 1, seedZ - 1) || !lowResGrid.valid(seedX + 1, seedZ + 1)) return null;
-        int seedIndex = (seedZ - n16) * n20 + seedX - n14;
-        double[] dArray3 = new double[n20 * n132];
-        boolean[] blArray = new boolean[n20 * n132];
-        for (n12 = 0; n12 < n132; ++n12) {
-            for (n11 = 0; n11 < n20; ++n11) {
-                blArray[n12 * n20 + n11] = lowResGrid.valid(n14 + n11, n16 + n12);
+        int seedX = grid.gi(seed), seedZ = grid.gj(seed);
+        if (seedX <= left || seedX >= right || seedZ <= top || seedZ >= bottom
+                || !grid.valid(seedX - 1, seedZ - 1) || !grid.valid(seedX + 1, seedZ + 1)) return null;
+        int seedIndex = (seedZ - top) * width + seedX - left;
+        var ground = new double[width * height];
+        var valid = new boolean[ground.length];
+        for (int z = 0; z < height; z++) {
+            for (int x = 0; x < width; x++) {
+                if (!grid.valid(left + x, top + z)) continue;
+                valid[z * width + x] = true;
+                counts.fullWindowColumns++;
             }
         }
-        int n12f = n14;
-        int n11f = n16;
-        int n21 = n20;
-        LowResGrid.parallelFor(n20 * n132, n4 -> {
-            if (blArray[n4]) {
-                dArray3[n4] = terrainSampler.groundHeightExact(lowResGrid.worldX(n12f + n4 % n21), lowResGrid.worldZ(n11f + n4 / n21));
-            }
-        });
-        double[] dArray4 = new double[n20 * n132];
-        Arrays.fill(dArray4, Double.MAX_VALUE);
-        DoubleMinHeap priorityQueue = new DoubleMinHeap();
-        for (n10 = 0; n10 < n132; ++n10) {
-            for (n9 = 0; n9 < n20; ++n9) {
-                n8 = n10 * n20 + n9;
-                if (!blArray[n8]) continue;
-                int n22 = n7 = n9 == 0 || n10 == 0 || n9 == n20 - 1 || n10 == n132 - 1 ? 1 : 0;
-                if (n7 == 0) {
-                    for (n6 = 0; n6 < 8 && n7 == 0; ++n6) {
-                        n5 = n10 + b[n6];
-                        n3 = n9 + a[n6];
-                        n7 = !blArray[n5 * n20 + n3] ? 1 : 0;
-                    }
-                }
-                if (n7 == 0) continue;
-                dArray4[n8] = dArray3[n8];
-                priorityQueue.add(dArray3[n8], n8);
+        var search = new BasinSpill(grid, sampler, left, top, width, height, a, b, ground, valid);
+        double spill = search.find(seedIndex);
+        counts.exactRequests += search.exactRequests();
+        if (spill - ground[seedIndex] <= 0.001) return null;
+        // 仍按原八邻顺序从种子找最低点；同高时保留原来先到的格。
+        int floor = seedIndex;
+        var visited = new boolean[ground.length];
+        var queue = new ArrayDeque<Integer>();
+        visited[seedIndex] = true;
+        queue.add(seedIndex);
+        while (!queue.isEmpty()) {
+            int current = queue.remove();
+            if (ground[current] < ground[floor]) floor = current;
+            for (int i = 0; i < 8; i++) {
+                int x = current % width + a[i], z = current / width + b[i];
+                if (x < 0 || x >= width || z < 0 || z >= height) continue;
+                int next = z * width + x;
+                if (!valid[next] || visited[next] || ground[next] >= spill - 1.0E-6) continue;
+                visited[next] = true;
+                queue.add(next);
             }
         }
-        while (!priorityQueue.isEmpty()) {
-            double dKey = priorityQueue.key();
-            int nHeap = priorityQueue.value();
-            priorityQueue.pop();
-            // 最小堆首次弹出种子时已得到最低溢流面，后续积水范围只读原始高度。
-            if (nHeap == seedIndex) break;
-            if (dKey > dArray4[n9 = nHeap] + 1.0E-9) continue;
-            n8 = n9 % n20;
-            n7 = n9 / n20;
-            for (n6 = 0; n6 < 8; ++n6) {
-                double d;
-                n3 = n8 + a[n6];
-                n5 = n7 + b[n6];
-                if (n3 < 0 || n3 >= n20 || n5 < 0 || n5 >= n132 || !blArray[n5 * n20 + n3] || !((d = Math.max(dArray3[n2 = n5 * n20 + n3], dArray4[n9])) < dArray4[n2])) continue;
-                dArray4[n2] = d;
-                priorityQueue.add(d, n2);
-            }
-        }
-        n8 = seedIndex;
-        if (dArray4[n8] - dArray3[n8] <= 0.001) {
-            return null;
-        }
-        double d = dArray4[n8];
-        double d2 = dArray3[n8];
-        n2 = n8;
-        boolean[] blArray2 = new boolean[n20 * n132];
-        ArrayDeque<Integer> arrayDeque = new ArrayDeque<Integer>();
-        blArray2[n8] = true;
-        arrayDeque.add(n8);
-        while (!arrayDeque.isEmpty()) {
-            int n23 = (Integer)arrayDeque.poll();
-            if (dArray3[n23] < d2) {
-                d2 = dArray3[n23];
-                n2 = n23;
-            }
-            int n24 = n23 % n20;
-            int n25 = n23 / n20;
-            for (int i = 0; i < 8; ++i) {
-                int n26;
-                int n27 = n24 + a[i];
-                int n28 = n25 + b[i];
-                if (n27 < 0 || n27 >= n20 || n28 < 0 || n28 >= n132 || !blArray[n26 = n28 * n20 + n27] || blArray2[n26] || dArray3[n26] >= d - 1.0E-6) continue;
-                blArray2[n26] = true;
-                arrayDeque.add(n26);
-            }
-        }
-        return new LocalBasin(n14, n16, n20, n132, dArray3, blArray, n2, d, d2);
+        return new LocalBasin(left, top, width, height, ground, valid, floor, spill, ground[floor]);
     }
 
     private static double a(List<Integer> list, LowResGrid lowResGrid, TerrainSampler terrainSampler) {

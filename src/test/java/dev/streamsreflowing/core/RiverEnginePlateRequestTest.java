@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.streamsreflowing.core.cache.NetworkStore;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverNetwork;
 import java.util.ArrayDeque;
@@ -14,6 +15,67 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RiverEnginePlateRequestTest {
+    @Test void queuedDemandYieldsAttributionToTheActualOwnerAndDiskHitsSkipBuilds() {
+        var key = new PlateKey(-7, 1);
+        var stored = new PlateKey(-7, 2);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), StreamsConfig.defaults());
+        var owners = new java.util.ArrayList<PlateSource>();
+        var queue = new ArrayDeque<Runnable>();
+        try (var plates = new RiverPlateNetworks(false, (plate, request) -> {
+            assertEquals(key, request.target);
+            assertEquals(key, plate);
+            owners.add(request.source);
+            return network;
+        }, (plate, bases) -> fail("未开启连接网"))) {
+            plates.setStore(new NetworkStore() {
+                @Override public RiverNetwork load(PlateKey plate) { return plate.equals(stored) ? network : null; }
+                @Override public void save(PlateKey plate, RiverNetwork value) { assertEquals(key, plate); }
+            });
+            var demand = plates.request(key, queue::add, PlateSource.STRUCTURE);
+            assertEquals(PlateSource.Result.BUILT, plates.prepare(key, PlateSource.STARTUP));
+            demand.join();
+            queue.remove().run();
+            assertEquals(PlateSource.Result.SHARED, plates.prepare(key, PlateSource.PLAN_API));
+            assertEquals(PlateSource.Result.RESTORED, plates.prepare(stored, PlateSource.RUNTIME));
+            assertEquals(List.of(PlateSource.STARTUP), owners);
+        }
+    }
+
+    @Test void fiveColdRequestsKeepTheirOwnSourceOnOneExecutorIncludingRetryAndNeighbors() {
+        var keys = List.of(new PlateKey(-8, 1), new PlateKey(-7, 1), new PlateKey(-7, 3),
+                new PlateKey(-7, 0), new PlateKey(-7, 2));
+        var sources = List.of(PlateSource.CHUNK_STEP, PlateSource.FLOW_GRID, PlateSource.STRUCTURE,
+                PlateSource.NEIGHBOR, PlateSource.LOOKAHEAD);
+        var owners = new java.util.ArrayList<PlateSource>();
+        var queue = new ArrayDeque<Runnable>();
+        var attempts = new AtomicInteger();
+        try (var plates = new RiverPlateNetworks(true, (plate, request) -> {
+            assertEquals(request.target.cx(), plate.cx());
+            assertEquals(request.target.cz() + 10, plate.cz());
+            if (attempts.incrementAndGet() == 1) throw new IllegalStateException("首次失败");
+            owners.add(request.source);
+            return NetworkTracer.assemble(plate, List.of(), List.of(), StreamsConfig.defaults());
+        }, (target, bases) -> bases.apply(new PlateKey(target.cx(), target.cz() + 10)))) {
+            for (int i = 0; i < 3; i++) {
+                var source = sources.get(i);
+                var key = keys.get(i);
+                assertEquals(PlateSource.Kind.DEMAND, source.kind());
+                var demand = plates.request(key, queue::add, source);
+                var duplicate = plates.request(key, queue::add, PlateSource.DIRECT);
+                assertEquals(1, queue.size());
+                queue.remove().run();
+                demand.join();
+                duplicate.join();
+            }
+            for (int i = 3; i < 5; i++) {
+                assertEquals(PlateSource.Kind.PREFETCH, sources.get(i).kind());
+                assertEquals(PlateSource.Result.BUILT, plates.prepare(keys.get(i), sources.get(i)));
+            }
+            assertEquals(6, attempts.get());
+            assertEquals(sources, owners);
+        }
+    }
+
     @Test void deferringSpeculativeWorkCannotBlockActualPlateDemand() {
         var config = StreamsConfig.defaults();
         var engine = new RiverEngine(41, config, (x, z) -> fail("磁盘已有河网，不应采样地形"));

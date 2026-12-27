@@ -7,6 +7,7 @@ import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.compat.streamscontrol.StreamsGpuTerrainSampler;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.config.StreamsConfig;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
@@ -506,7 +507,7 @@ public final class StreamsWorldgen {
         // 缺板时复用上一次查询的邻板，不再按同一中心和半径重新枚举。
         var plates = riverEngine.platesNear(centerX, centerZ, Math.sqrt(d3 * d3 + d4 * d4));
         if (!riverEngine.platesReady(plates)) {
-            StreamPrefetcher.requestPlates(riverEngine, plates);
+            StreamPrefetcher.requestPlates(riverEngine, plates, PlateSource.STRUCTURE);
             return false;
         }
         int n7 = boundingBox.minX() - n6;

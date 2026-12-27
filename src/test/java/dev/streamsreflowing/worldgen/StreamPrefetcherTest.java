@@ -6,6 +6,7 @@ import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.cache.NetworkStore;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverNetwork;
 import dev.streamsreflowing.flow.StreamFlowGrid;
@@ -91,7 +92,7 @@ class StreamPrefetcherTest {
             assertFalse(StreamPrefetcher.gridPlatesReady(engine, keys, true));
             entered.get(5, TimeUnit.SECONDS);
             assertFalse(engine.speculativePrefetchAllowed());
-            var repeated = StreamPrefetcher.requestPlates(engine, keys);
+            var repeated = StreamPrefetcher.requestPlates(engine, keys, PlateSource.CHUNK_STEP);
             assertFalse(repeated.isDone());
             release.complete(null);
             repeated.get(5, TimeUnit.SECONDS);

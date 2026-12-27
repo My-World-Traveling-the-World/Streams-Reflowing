@@ -4,6 +4,7 @@ import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
@@ -28,14 +29,22 @@ final class FineLakeRefiner {
     }
 
     static Lake refine(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid, PlateDomain plateDomain, double d, double[] dArray, TouchedCellMask scratch, long[] timings) {
+        return refine(list, n4, terrainSampler, lowResGrid, plateDomain, d, dArray, scratch, timings, null);
+    }
+
+    static Lake refine(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid,
+                       PlateDomain plateDomain, double d, double[] dArray, TouchedCellMask scratch,
+                       long[] timings, DoubleArrayList wetHeights) {
         TouchedCellMask owned = scratch != null ? scratch : new TouchedCellMask(lowResGrid.size());
         // 所有提前拒绝与采样异常都走归还，不能让下一候选继承旧成员关系。
         try (var lease = owned.prepare(list)) {
-            return refineMarked(list, n4, terrainSampler, lowResGrid, plateDomain, d, dArray, lease.cells(), timings);
+            return refineMarked(list, n4, terrainSampler, lowResGrid, plateDomain, d, dArray, lease.cells(), timings, wetHeights);
         }
     }
 
-    private static Lake refineMarked(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid, PlateDomain plateDomain, double d, double[] dArray, boolean[] blArray, long[] timings) {
+    private static Lake refineMarked(List<Integer> list, int n4, TerrainSampler terrainSampler, LowResGrid lowResGrid,
+                                     PlateDomain plateDomain, double d, double[] dArray, boolean[] blArray,
+                                     long[] timings, DoubleArrayList wetHeights) {
         int n5;
         int n6;
         int n7;
@@ -129,6 +138,7 @@ final class FineLakeRefiner {
                 dArray[0] = dArray[0] + ((double)n4 - d2);
                 dArray[1] = dArray[1] + 1.0;
             }
+            if (wetHeights != null) wetHeights.add(d2);
             n11 = (n29 - n17 - n22) / 3;
             n10 = (n29 + n17 - n22) / 3;
             n9 = (n27 - n17 - n142) / 3;
@@ -162,7 +172,7 @@ final class FineLakeRefiner {
             timings[7] += System.nanoTime() - started;
             for (int i = 0; i < edges.size; i++) {
                 int target = edges.targets[i];
-                double depth = edges.depths[i];
+                double depth = n4 - edges.heights[i];
                 if (blArray2[target] || depth < 0) continue;
                 blArray2[target] = true;
                 if (depth == 0) continue;
@@ -181,6 +191,7 @@ final class FineLakeRefiner {
                     dArray[0] += depth;
                     dArray[1]++;
                 }
+                if (wetHeights != null) wetHeights.add(edges.heights[i]);
                 lArray[target >>> 6] |= 1L << (target & 63);
                 next.add(target);
             }
@@ -209,7 +220,7 @@ final class FineLakeRefiner {
         private final IntArrayList first = new IntArrayList();
         private final Int2IntOpenHashMap tail = new Int2IntOpenHashMap();
         private int[] next = new int[128];
-        private double[] depths = new double[128];
+        private double[] heights = new double[128];
         private int size;
 
         FloodEdges(int minX, int minZ, int width, int height, TerrainSampler sampler, int level) {
@@ -235,7 +246,8 @@ final class FineLakeRefiner {
                 if (z > 0 && !visited[source - width]) add(source, source - width);
                 if (z + 1 < height && !visited[source + width]) add(source, source + width);
             }
-            Arrays.fill(depths, 0, size, -1);
+            // 未通过的来向不封列；干岸记作水位（深度零），湿列保留原始高度供换水位重算。
+            Arrays.fill(heights, 0, size, Double.POSITIVE_INFINITY);
         }
 
         private void add(int source, int target) {
@@ -243,7 +255,7 @@ final class FineLakeRefiner {
                 sources = Arrays.copyOf(sources, size * 2);
                 targets = Arrays.copyOf(targets, size * 2);
                 next = Arrays.copyOf(next, size * 2);
-                depths = new double[size * 2];
+                heights = new double[size * 2];
             }
             int prior = tail.put(target, size);
             if (prior < 0) first.add(size);
@@ -260,7 +272,7 @@ final class FineLakeRefiner {
             int z = minZ + target / width * 3;
             double ground = sampler.groundHeight(x, z);
             if (!(ground < level)) {
-                depths[i] = 0;
+                heights[i] = level;
                 return;
             }
             for (int edge = i; edge >= 0; edge = next[edge]) {
@@ -268,7 +280,7 @@ final class FineLakeRefiner {
                 int dz = sources[edge] / width - target / width;
                 if (sampler.groundHeight(x + dx * 2, z + dz * 2) >= level
                         || sampler.groundHeight(x + dx, z + dz) >= level) continue;
-                depths[edge] = level - ground;
+                heights[edge] = ground;
                 return;
             }
         }

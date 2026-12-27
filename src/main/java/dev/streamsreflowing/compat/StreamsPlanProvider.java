@@ -4,6 +4,7 @@ import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.worldgen.FileNetworkStore;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import java.util.Arrays;
@@ -54,7 +55,7 @@ public final class StreamsPlanProvider implements RiverPlanApi.Provider {
                     .map(key -> new RiverPlanApi.Plate(key.cx(), key.cz())).toList();
         }
         @Override public void prewarm(RiverPlanApi.Plate plate) {
-            engine.networkFor(new PlateKey(plate.x(), plate.z()));
+            engine.preparePlate(new PlateKey(plate.x(), plate.z()), PlateSource.PLAN_API);
         }
         @Override public RiverPlanApi.Startup startup() { return StreamsPrewarmService.startupStatus(level); }
     }

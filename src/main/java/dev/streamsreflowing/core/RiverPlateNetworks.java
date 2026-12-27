@@ -5,22 +5,23 @@ import dev.streamsreflowing.compat.streamscontrol.StreamsSamplerModeController;
 import dev.streamsreflowing.core.cache.NetworkStore;
 import dev.streamsreflowing.core.cache.PlateRiverCache;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.RiverNetwork;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 /** 两层板块缓存：连接网可以读取基础板，基础板不会反过来等待连接网。 */
 final class RiverPlateNetworks implements AutoCloseable {
     private final PlateRiverCache base = new PlateRiverCache(StreamsSamplerModeController::desiredPlateCacheCapacity);
     private final PlateRiverCache connected = new PlateRiverCache(StreamsSamplerModeController::desiredPlateCacheCapacity);
     private final boolean connect;
-    private final Function<PlateKey, RiverNetwork> buildBase;
-    private final Function<PlateKey, RiverNetwork> buildConnected;
+    private final BiFunction<PlateKey, Request, RiverNetwork> buildBase;
+    private final BiFunction<PlateKey, Function<PlateKey, RiverNetwork>, RiverNetwork> buildConnected;
     private final Set<Memo> memos = ConcurrentHashMap.newKeySet();
     private final ThreadLocal<Memo> local = ThreadLocal.withInitial(() -> {
         Memo memo = new Memo();
@@ -35,8 +36,21 @@ final class RiverPlateNetworks implements AutoCloseable {
         volatile Object[] slots = new Object[18];
     }
 
-    RiverPlateNetworks(boolean connect, Function<PlateKey, RiverNetwork> buildBase,
-                       Function<PlateKey, RiverNetwork> buildConnected) {
+    /** 一次认领携带自己的来源。连接网补建基础邻板时仍能看到上层请求的目标。 */
+    static final class Request {
+        final PlateKey target;
+        final PlateSource source;
+        final String caller = Thread.currentThread().getName();
+        private PlateSource.Result result = PlateSource.Result.SHARED;
+
+        private Request(PlateKey target, PlateSource source) {
+            this.target = target;
+            this.source = source;
+        }
+    }
+
+    RiverPlateNetworks(boolean connect, BiFunction<PlateKey, Request, RiverNetwork> buildBase,
+                       BiFunction<PlateKey, Function<PlateKey, RiverNetwork>, RiverNetwork> buildConnected) {
         this.connect = connect;
         this.buildBase = buildBase;
         this.buildConnected = buildConnected;
@@ -47,37 +61,64 @@ final class RiverPlateNetworks implements AutoCloseable {
     }
 
     RiverNetwork baseFor(PlateKey key) {
+        return baseFor(key, null);
+    }
+
+    private RiverNetwork baseFor(PlateKey key, Request request) {
         Object[] slots = openSlots();
         if (key.equals(slots[16])) return (RiverNetwork) slots[17];
-        RiverNetwork network = base.get(key, () -> loadOrBuildBase(key), () -> buildBase.apply(key));
+        RiverNetwork network = base.get(key, () -> loadOrBuildBase(key, owner(key, request)),
+                () -> buildBase.apply(key, new Request(key, PlateSource.TIMEOUT_FALLBACK)));
         slots[16] = key;
         slots[17] = network;
         return network;
     }
 
     RiverNetwork networkFor(PlateKey key) {
-        if (!connect) return baseFor(key);
+        return networkFor(key, null);
+    }
+
+    PlateSource.Result prepare(PlateKey key, PlateSource source) {
+        var request = new Request(key, source);
+        networkFor(key, request);
+        return request.result;
+    }
+
+    private RiverNetwork networkFor(PlateKey key, Request request) {
+        if (!connect) return baseFor(key, request);
         Object[] slots = openSlots();
         int index = (key.hashCode() * 0x9E3779B1 >>> 29) << 1;
         if (key.equals(slots[index])) return (RiverNetwork) slots[index + 1];
-        Supplier<RiverNetwork> builder = () -> buildConnected.apply(key);
-        RiverNetwork network = connected.get(key, builder, builder);
+        RiverNetwork network = connected.get(key, () -> connect(key, owner(key, request)),
+                () -> connect(key, new Request(key, PlateSource.TIMEOUT_FALLBACK)));
         slots[index] = key;
         slots[index + 1] = network;
         return network;
     }
 
     /** 异步认领后直接构建；再调 networkFor 会等待自己的认领。 */
-    CompletableFuture<Void> request(PlateKey key, Executor executor) {
+    CompletableFuture<Void> request(PlateKey key, Executor executor, PlateSource source) {
         if (closed) return CompletableFuture.failedFuture(closedFailure());
-        return activeCache().request(key, executor, () -> connect ? buildConnected.apply(key) : loadOrBuildBase(key));
+        var request = new Request(key, source);
+        return activeCache().request(key, executor, () -> connect ? connect(key, request) : loadOrBuildBase(key, request));
     }
 
-    private RiverNetwork loadOrBuildBase(PlateKey key) {
+    /** 热路径不分配请求对象；普通列查询只在缓存认领成功后补充来源。 */
+    private static Request owner(PlateKey key, Request request) {
+        return request == null ? new Request(key, PlateSource.DIRECT) : request;
+    }
+
+    private RiverNetwork connect(PlateKey key, Request request) {
+        request.result = PlateSource.Result.BUILT;
+        return buildConnected.apply(key, neighbor -> baseFor(neighbor, request));
+    }
+
+    private RiverNetwork loadOrBuildBase(PlateKey key, Request request) {
         NetworkStore disk = store;
         RiverNetwork stored = disk == null ? null : disk.load(key);
+        if (!connect) request.result = stored == null ? PlateSource.Result.BUILT : PlateSource.Result.RESTORED;
         if (stored != null) return stored;
-        RiverNetwork network = buildBase.apply(key);
+        RiverNetwork network = buildBase.apply(key, request);
         if (disk != null && !closed) disk.save(key, network);
         return network;
     }

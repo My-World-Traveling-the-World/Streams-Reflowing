@@ -6,6 +6,7 @@ package dev.streamsreflowing.worldgen;
 import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.flow.FlowTrace;
 import dev.streamsreflowing.platform.Services;
 import dev.streamsreflowing.worldgen.StreamPrefetcher;
@@ -133,7 +134,7 @@ public final class ChunkStepDefer {
         WaitKey key = b ? new WaitKey(riverEngine, chunkPos, chunkStatus) : null;
         Pending pending = b ? watch(key, plates, started) : null;
         CompletableFuture<ChunkAccess> deferred = resumeAfterPlates(
-                StreamPrefetcher.requestPlates(riverEngine, plates),
+                StreamPrefetcher.requestPlates(riverEngine, plates, PlateSource.CHUNK_STEP),
                 () -> !riverEngine.isClosed() && !StreamPrefetcher.isServerStopping(), () -> {
                     FlowTrace.resumed.incrementAndGet();
                     long ms = (System.nanoTime() - started) / 1_000_000L;

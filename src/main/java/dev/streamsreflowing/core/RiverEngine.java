@@ -13,6 +13,7 @@ import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateLattice;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.Lake;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverNetwork;
@@ -124,8 +125,8 @@ public final class RiverEngine {
         this.h = wetnessSampler;
         this.i = new PlateLattice(l, streamsConfig.plateScale(), streamsConfig.plateJitter());
         // 连接后的河网仍依赖基础板；缓存随其所属的世界关闭。
-        this.plates = new RiverPlateNetworks(streamsConfig.connectNearbyWater(), this::b,
-                key -> NetworkTracer.connectNetwork(key, this::baseFor, this.i, this.g, this.f, this.e));
+        this.plates = new RiverPlateNetworks(streamsConfig.connectNearbyWater(), this::buildPlate,
+                (key, base) -> NetworkTracer.connectNetwork(key, base, this.i, this.g, this.f, this.e));
         this.m = streamsConfig.maxWidth() * (1.0 + streamsConfig.bankWidth()) + 2.0;
         this.n = streamsConfig.connectNearbyWater() ? Math.max(this.m, streamsConfig.connectRadius()) : this.m;
     }
@@ -154,6 +155,8 @@ public final class RiverEngine {
 
     public RiverNetwork networkFor(PlateKey key) { return plates.networkFor(key); }
 
+    public PlateSource.Result preparePlate(PlateKey key, PlateSource source) { return plates.prepare(key, source); }
+
     public RiverNetwork baseFor(PlateKey key) { return plates.baseFor(key); }
 
     public boolean isClosed() { return plates.isClosed(); }
@@ -180,10 +183,11 @@ public final class RiverEngine {
         return v.get();
     }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private RiverNetwork b(PlateKey plateKey) {
+    private RiverNetwork buildPlate(PlateKey plateKey, RiverPlateNetworks.Request request) {
+        // 外部线程等待超时或被中断后的临时计算不拥有缓存认领，不能混入正式建板计数。
+        String marker = request.source == PlateSource.TIMEOUT_FALLBACK ? "[SR-PLATE-FALLBACK]" : "[SR-PLATE-OWNER]";
+        Constants.LOG.info("{} plate={} source={} kind={} requested={} caller={}",
+                marker, plateKey, request.source, request.source.kind(), request.target, request.caller);
         v.incrementAndGet();
         PlateDomain plateDomain = new PlateDomain(this.i, plateKey);
         LowResGrid.enterBuildFocus((plateDomain.minX + plateDomain.maxX) / 2, (plateDomain.minZ + plateDomain.maxZ) / 2);
@@ -646,10 +650,12 @@ public final class RiverEngine {
         return this.Y;
     }
 
-    /** 高度门参与缓存身份，低上限产生的空计划不能在热改后继续命中。 */
-    private void refreshPlanCeiling() {
+    /** 普通河道最低水面是海平面减一。低湖和原始河网有独立入口，仍按需读板。 */
+    private boolean prepareRiverPlan() {
+        if (!this.Y) return false;
         int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
-        if (this.planCeiling.get() == ceiling) return;
+        if (ceiling < this.f.seaLevel() - 1) return false;
+        if (this.planCeiling.get() == ceiling) return true;
         Arrays.fill(this.O.get(), Long.MIN_VALUE);
         Arrays.fill(this.Q.get(), Long.MIN_VALUE);
         Arrays.fill(this.W.get(), Long.MIN_VALUE);
@@ -657,6 +663,7 @@ public final class RiverEngine {
         Arrays.fill(this.R.get(), null);
         Arrays.fill(this.X.get(), null);
         this.planCeiling.set(ceiling);
+        return true;
     }
 
     private ColumnPlan availablePlan(ColumnPlan plan) {
@@ -667,10 +674,7 @@ public final class RiverEngine {
 
     public ColumnPlan plan(int n, int n2) {
         ColumnPlan columnPlan;
-        if (!this.Y) {
-            return ColumnPlan.NONE;
-        }
-        refreshPlanCeiling();
+        if (!prepareRiverPlan()) return ColumnPlan.NONE;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.O.get();
@@ -721,7 +725,8 @@ public final class RiverEngine {
         // 断面修正只可能减小内切量，先用水位下界排除，再做湖口和流向计算。
         int lowestWater = Math.max(this.f.seaLevel() - 1,
                 (int) Math.floor(riverSample.gradeY()) - insetFor(riverSample.width(), this.f));
-        if (lowestWater > StreamsPrewarmConfig.current().maxRiverPlanY()) return ColumnPlan.NONE;
+        // 读板期间可能热改，写入缓存的判断要与本次入口的缓存身份一致。返回前再核对实时上限。
+        if (lowestWater > this.planCeiling.get()) return ColumnPlan.NONE;
         double d3;
         double d4 = riverSample.width();
         double d5 = riverSample.distance();
@@ -745,8 +750,7 @@ public final class RiverEngine {
     }
 
     public ColumnPlan altPlan(int n, int n2) {
-        if (!this.Y) return null;
-        refreshPlanCeiling();
+        if (!prepareRiverPlan()) return null;
         ColumnPlan columnPlan;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
@@ -805,10 +809,7 @@ public final class RiverEngine {
     /** 轻量计划只省去横向流向修正，主河槽和施工断面与正式计划保持一致。 */
     public ColumnPlan planLean(int n, int n2) {
         ColumnPlan columnPlan;
-        if (!this.Y) {
-            return ColumnPlan.NONE;
-        }
-        refreshPlanCeiling();
+        if (!prepareRiverPlan()) return ColumnPlan.NONE;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.Q.get();
@@ -1087,12 +1088,16 @@ public final class RiverEngine {
     }
 
     public CompletableFuture<Void> whenPlatesReady(PlateKey[] keys, Executor executor) {
+        return whenPlatesReady(keys, executor, PlateSource.DIRECT);
+    }
+
+    public CompletableFuture<Void> whenPlatesReady(PlateKey[] keys, Executor executor, PlateSource source) {
         // 重新检查就绪状态：查询之后可能已有别的线程完成，不能重复排队。
         ArrayList<CompletableFuture<Void>> waiting = null;
         for (PlateKey key : keys) {
             if (plates.isReady(key)) continue;
             if (waiting == null) waiting = new ArrayList<>(2);
-            waiting.add(plates.request(key, executor));
+            waiting.add(plates.request(key, executor, source));
         }
         if (waiting == null) return CompletableFuture.completedFuture(null);
         if (waiting.size() == 1) return waiting.getFirst();

@@ -1,5 +1,7 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
+import dev.streamsreflowing.core.plate.PlateKey;
+import java.util.LinkedHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -15,6 +17,10 @@ public final class StreamsStartupProgress {
     private static long endedAtNanos;
     private static int checked;
     private static int failedPlates;
+    private static int restoredPlates;
+    private static int builtPlates;
+    // 只有已开始执行的缺板任务进入此表，插入顺序即开始顺序，完成时立即摘除。
+    private static final LinkedHashMap<PlateKey, Long> BUILDING = new LinkedHashMap<>();
     private static final AtomicBoolean ACTIVE = new AtomicBoolean();
     private static final AtomicInteger TOTAL_PLATES = new AtomicInteger();
     private static final AtomicInteger COMPLETED_PLATES = new AtomicInteger();
@@ -38,42 +44,57 @@ public final class StreamsStartupProgress {
     }
 
     public static synchronized void begin(int totalPlates, int alreadyReadyPlates, int buildWorkers) {
-        begin(new Object(), totalPlates, alreadyReadyPlates, buildWorkers);
+        var session = new Object();
+        initialize(session);
+        begin(session, totalPlates, alreadyReadyPlates, buildWorkers);
     }
 
     static synchronized void begin(Object session, int totalPlates, int alreadyReadyPlates, int buildWorkers) {
-        boolean continuing = owner == session && (stage == Stage.INITIALIZING || stage == Stage.CACHE_CHECK);
-        owner = session;
+        if (owner != session) return;
         stage = Stage.BUILDING;
         endedAtNanos = 0L;
         failureStage = Stage.FINISHED;
         failedPlates = 0;
+        builtPlates = 0;
+        BUILDING.clear();
         TOTAL_PLATES.set(Math.max(0, totalPlates));
         COMPLETED_PLATES.set(Math.max(0, Math.min(totalPlates, alreadyReadyPlates)));
         ALREADY_READY_PLATES.set(Math.max(0, Math.min(totalPlates, alreadyReadyPlates)));
         BUILD_WORKERS.set(Math.max(1, buildWorkers));
-        // 缓存探测也是玩家真实等待的一部分，构建阶段不能把计时重新归零。
-        if (!continuing) {
-            checked = 0;
-            ACTIVE_WORKERS.set(0);
-            STARTED_AT_NANOS.set(System.nanoTime());
-        }
         ACTIVE.set(totalPlates > 0);
     }
 
     static synchronized void beginCache(Object session, int total, int workers) {
+        if (owner != session) return;
         begin(session, total, 0, workers);
         checked = 0;
         stage = Stage.CACHE_CHECK;
         ACTIVE.set(true);
     }
 
-    static synchronized void cacheChecked(Object session) {
-        if (owner == session && stage == Stage.CACHE_CHECK) checked = Math.min(TOTAL_PLATES.get(), checked + 1);
+    static synchronized void cacheChecked(Object session, boolean ready, int restored) {
+        if (owner != session || stage != Stage.CACHE_CHECK || checked >= TOTAL_PLATES.get()) return;
+        checked++;
+        if (ready) {
+            ALREADY_READY_PLATES.incrementAndGet();
+            COMPLETED_PLATES.incrementAndGet();
+            restoredPlates = restored;
+        }
     }
 
-    static synchronized void buildFailed(Object session) {
-        if (owner == session && stage == Stage.BUILDING) failedPlates++;
+    static synchronized void buildStarted(Object session, PlateKey plate) {
+        if (owner == session && stage == Stage.BUILDING) BUILDING.put(plate, System.nanoTime());
+    }
+
+    static synchronized void buildFinished(Object session, PlateKey plate, int completed, int restored, int built) {
+        if (owner != session || stage != Stage.BUILDING || BUILDING.remove(plate) == null) return;
+        if (completed < 0) {
+            failedPlates++;
+            return;
+        }
+        setCompleted(completed);
+        restoredPlates = restored;
+        builtPlates = built;
     }
 
     static synchronized void fail(Object session) {
@@ -81,6 +102,8 @@ public final class StreamsStartupProgress {
         failureStage = stage;
         endedAtNanos = System.nanoTime();
         stage = Stage.FAILED;
+        BUILDING.clear();
+        ACTIVE_WORKERS.set(0);
         ACTIVE.set(false);
     }
 
@@ -96,14 +119,12 @@ public final class StreamsStartupProgress {
         COMPLETED_PLATES.set(Math.max(0, Math.min(TOTAL_PLATES.get(), completedPlates)));
     }
 
-    static synchronized void setCompleted(Object session, int completedPlates) {
-        if (owner == session) setCompleted(completedPlates);
-    }
-
     public static synchronized void finish() {
         if (stage == Stage.FAILED || stage == Stage.FINISHED) return;
         endedAtNanos = System.nanoTime();
         stage = Stage.FINISHED;
+        BUILDING.clear();
+        ACTIVE_WORKERS.set(0);
         COMPLETED_PLATES.set(TOTAL_PLATES.get());
         ACTIVE.set(false);
     }
@@ -123,6 +144,9 @@ public final class StreamsStartupProgress {
         endedAtNanos = 0L;
         checked = 0;
         failedPlates = 0;
+        restoredPlates = 0;
+        builtPlates = 0;
+        BUILDING.clear();
         ACTIVE.set(false);
         TOTAL_PLATES.set(0);
         COMPLETED_PLATES.set(0);
@@ -149,21 +173,26 @@ public final class StreamsStartupProgress {
         long elapsedMillis = startedAt == 0L
                 ? 0L
                 : TimeUnit.NANOSECONDS.toMillis(Math.max(0L, now - startedAt));
+        var slowest = BUILDING.firstEntry();
+        long buildingMillis = slowest == null ? 0L
+                : TimeUnit.NANOSECONDS.toMillis(Math.max(0L, now - slowest.getValue()));
         return new Snapshot(ACTIVE.get(), total, completed, ALREADY_READY_PLATES.get(),
-                BUILD_WORKERS.get(), elapsedMillis, stage, checked, failedPlates, failureStage, ACTIVE_WORKERS.get());
+                BUILD_WORKERS.get(), elapsedMillis, stage, checked, failedPlates, failureStage, ACTIVE_WORKERS.get(),
+                restoredPlates, builtPlates, slowest == null ? null : slowest.getKey(), buildingMillis);
     }
 
     public record Snapshot(boolean active, int totalPlates, int completedPlates,
                            int alreadyReadyPlates, int buildWorkers, long elapsedMillis,
-                           Stage stage, int checkedPlates, int failedPlates, Stage failureStage, int activeWorkers) {
+                           Stage stage, int checkedPlates, int failedPlates, Stage failureStage, int activeWorkers,
+                           int restoredPlates, int builtPlates, PlateKey slowestPlate, long slowestMillis) {
+        public int sharedPlates() {
+            return Math.max(0, completedPlates - restoredPlates - builtPlates);
+        }
+
+        /** 仅表示就绪比例，探测过的缺板、失败和仍在排队的工作都不能点亮河段。 */
         public int percent() {
             if (totalPlates <= 0) return 0;
-            if (stage == Stage.FINISHED) return 100;
-            // 缓存阶段占10%，避免缓存检查结束切构建时总百分比从100跳回零。
-            Stage work = stage == Stage.FAILED ? failureStage : stage;
-            if (work == Stage.INITIALIZING) return 0;
-            if (work == Stage.CACHE_CHECK) return Math.min(10, Math.round(checkedPlates * 10.0F / totalPlates));
-            return Math.max(0, Math.min(99, 10 + Math.round(completedPlates * 89.0F / totalPlates)));
+            return (int) (100L * completedPlates / totalPlates);
         }
     }
 }

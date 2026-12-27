@@ -1,10 +1,14 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Supplier;
 
 /** 每轮拥有启动任务和模式租约；停止只撤销自己的工作，不能清理下个世界的进度。 */
 final class RiverStartupSession {
@@ -17,6 +21,8 @@ final class RiverStartupSession {
     private boolean closed;
     private boolean finished;
     private int completed;
+    private int restored;
+    private int built;
 
     RiverStartupSession(Runnable acquireMode, Runnable releaseMode) {
         this.acquireMode = acquireMode;
@@ -44,30 +50,44 @@ final class RiverStartupSession {
         if (!closed && !finished) StreamsStartupProgress.beginCache(this, total, workers);
     }
 
-    synchronized void cacheChecked() {
-        if (!closed && !finished) StreamsStartupProgress.cacheChecked(this);
+    synchronized void cacheChecked(int state) {
+        if (closed || finished) return;
+        if (state == RiverEngine.PLATE_RESTORED) restored++;
+        StreamsStartupProgress.cacheChecked(this, state != RiverEngine.PLATE_MISSING, restored);
     }
 
-    /** 失败不计入成功板块，否则最后一个失败也会显示为全部完成。 */
-    synchronized int completedBuild(boolean success) {
-        if (closed || finished) return -1;
-        if (!success) {
-            StreamsStartupProgress.buildFailed(this);
-            return -1;
+    /** 从执行开始计时，出错也先结清这块板再让 Future 通知整轮，避免遗漏最后一项失败。 */
+    int buildPlate(PlateKey plate, Supplier<PlateSource.Result> work) {
+        synchronized (this) {
+            if (closed || finished) return -1;
+            StreamsStartupProgress.buildStarted(this, plate);
         }
-        return completedOne();
+        PlateSource.Result result = null;
+        int done;
+        try {
+            result = work.get();
+        } finally {
+            done = completedBuild(plate, result);
+        }
+        return done;
     }
+
+    private synchronized int completedBuild(PlateKey plate, PlateSource.Result result) {
+        if (closed || finished) return -1;
+        if (result == PlateSource.Result.BUILT) built++;
+        if (result == PlateSource.Result.RESTORED) restored++;
+        int done = result == null ? -1 : ++completed;
+        StreamsStartupProgress.buildFinished(this, plate, done, restored, built);
+        return done;
+    }
+
+    synchronized int restored() { return restored; }
+    synchronized int built() { return built; }
 
     synchronized void progress(int total, int ready, int workers) {
         if (closed || finished) return;
         completed = ready;
         StreamsStartupProgress.begin(this, total, ready, workers);
-    }
-
-    synchronized int completedOne() {
-        if (closed || finished) return -1;
-        StreamsStartupProgress.setCompleted(this, ++completed);
-        return completed;
     }
 
     synchronized CompletableFuture<Void> submit(Executor executor, Runnable body) {

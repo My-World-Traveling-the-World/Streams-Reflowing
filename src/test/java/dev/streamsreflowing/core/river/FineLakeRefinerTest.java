@@ -5,6 +5,7 @@ import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateLattice;
+import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,28 +63,108 @@ class FineLakeRefinerTest {
         assertTrue(accepted > 0);
     }
 
+    @Test void repeatedLevelsReplayExactDepthsAndMeasureTheUnderlyingCacheSeparately() {
+        var base = bowl(96, 96, 25);
+        TerrainSampler terrain = (x, z) -> base.height(x, z) + (x + 7 * z) % 19 / 23.0;
+        var grid = grid(terrain);
+        var cells = cells(grid, 96, 96, 25);
+        for (int capacity : new int[]{0, 64, 262144}) {
+            var before = new CachingTerrainSampler(terrain, capacity);
+            var after = new CachingTerrainSampler(terrain, capacity);
+            var counts = new LakeLevelTrials.Counts();
+            var trials = new LakeLevelTrials(after, grid, DOMAIN, 0, new TouchedCellMask(grid.size()),
+                    new long[8], counts);
+            for (int level : new int[]{60, 58, 59}) {
+                var lake = compareTrial(trials, cells, level, before, grid, 0);
+                assertNotNull(lake);
+                assertEquals(level, lake.level());
+            }
+            assertEquals(3, counts.trials);
+            assertEquals(2, counts.reusedShapes);
+            long originalComputations = before.stats().computations();
+            long actualComputations = after.stats().computations();
+            long originalRequests = before.hits() + before.stats().sharedWaits() + originalComputations;
+            assertTrue(counts.groundRequests < originalRequests / 2);
+            if (capacity == 262144) assertEquals(originalComputations, actualComputations);
+            else assertTrue(actualComputations < originalComputations);
+            System.out.printf("Lake levels capacity=%d requests=%d->%d computations=%d->%d shapes=%d hits=%d%n",
+                    capacity, originalRequests, counts.groundRequests, originalComputations, actualComputations,
+                    counts.reusedShapes, counts.reusedColumns);
+        }
+    }
+
+    @Test void changingHeightThresholdRidgeAndPoolOriginRecomputeOnlyTheNeededDecisions() {
+        var base = bowl(96, 96, 31);
+        var grid = grid(base);
+        TerrainSampler terrain = (x, z) -> (x + z * 7) % 11 == 0 ? 59 : base.groundHeight(x, z);
+        var counts = new LakeLevelTrials.Counts();
+        var trials = new LakeLevelTrials(terrain, grid, DOMAIN, 0, new TouchedCellMask(grid.size()),
+                new long[8], counts);
+        var cells = cells(grid, 96, 96, 24);
+        var high = compareTrial(trials, cells, 60, terrain, grid, 0);
+        var low = compareTrial(trials, cells, 59, terrain, grid, 0);
+        assertNotNull(high);
+        assertNotNull(low);
+        assertFalse(java.util.Arrays.equals(high.mask(), low.mask()));
+        compareTrial(trials, cells(grid, 108, 96, 24), 58, terrain, grid, 0);
+        assertEquals(0, counts.reusedShapes);
+        assertTrue(counts.reusedColumns > 0);
+    }
+
+    @Test void rejectedTrialsAndSentinelsCannotLeakIntoTheNextBasin() {
+        TerrainSampler leaking = (x, z) -> 40;
+        var grid = grid(leaking);
+        var cells = cells(grid, 6, 96, 25);
+        var counts = new LakeLevelTrials.Counts();
+        var scratch = new TouchedCellMask(grid.size());
+        var trials = new LakeLevelTrials(leaking, grid, DOMAIN, 12, scratch, new long[8], counts);
+        assertNull(compareTrial(trials, cells, 60, leaking, grid, 12));
+        assertNull(compareTrial(trials, cells, 58, leaking, grid, 12));
+        assertEquals(1, counts.reusedShapes);
+        TerrainSampler ocean = (x, z) -> TerrainSampler.OCEAN_SKIP_HEIGHT;
+        var other = new LakeLevelTrials(ocean, grid, DOMAIN, 12, scratch, new long[8], counts);
+        assertNull(compareTrial(other, cells, 60, ocean, grid, 12));
+        assertNull(compareTrial(other, cells, 58, ocean, grid, 12));
+        assertEquals(1, counts.reusedShapes);
+        assertEquals(0, counts.reusedColumns);
+    }
+
+    private static Lake compareTrial(LakeLevelTrials trials, List<Integer> cells, int level,
+                                     TerrainSampler sampler, LowResGrid grid, double margin) {
+        double[] expectedStats = {7, 3}, actualStats = {7, 3};
+        var expected = FineLakeRefiner.refine(cells, level, sampler, grid, DOMAIN, margin,
+                expectedStats, new TouchedCellMask(grid.size()), new long[8]);
+        var actual = trials.refine(cells, level, actualStats);
+        assertArrayEquals(expectedStats, actualStats);
+        compareLake(expected, actual);
+        return actual;
+    }
+
     @Test void clippedOrLeakingSeedSkipsExactHeightButEnclosedSeedRetainsSpill() throws Exception {
         var terrain = bowl(96, 96, 31);
         var grid = grid(terrain);
-        var stage = NetworkTracer.class.getDeclaredMethod("a", LowResGrid.class, TerrainSampler.class,
-                List.class, int.class);
+        var stage = NetworkTracer.class.getDeclaredMethod("detectBasin", LowResGrid.class, TerrainSampler.class,
+                List.class, int.class, LakeLevelTrials.Counts.class);
         stage.setAccessible(true);
+        var counts = new LakeLevelTrials.Counts();
         var calls = new java.util.concurrent.atomic.LongAdder();
         TerrainSampler counted = (x, z) -> {
             calls.increment();
             return terrain.height(x, z);
         };
         var edge = grid.idx(0, 1);
-        assertNull(stage.invoke(null, grid, counted, List.of(edge), edge));
+        assertNull(stage.invoke(null, grid, counted, List.of(edge), edge, counts));
         var center = cells(grid, 96, 96, 6).getFirst();
-        assertNull(stage.invoke(null, grid, counted, List.of(center), edge));
+        assertNull(stage.invoke(null, grid, counted, List.of(center), edge, counts));
         assertEquals(0, calls.sum());
-        var basin = stage.invoke(null, grid, counted, List.of(center), center);
+        var basin = stage.invoke(null, grid, counted, List.of(center), center, counts);
         assertNotNull(basin);
         var spill = basin.getClass().getDeclaredMethod("spill");
         spill.setAccessible(true);
         assertEquals(75.0, spill.invoke(basin));
         assertTrue(calls.sum() > 0);
+        assertEquals(calls.sum(), counts.exactRequests);
+        assertTrue(counts.exactRequests <= counts.fullWindowColumns);
     }
 
     @Test void dryAndDomainBorderRejectIdentically() {
@@ -146,6 +227,11 @@ class FineLakeRefinerTest {
         Lake actual = FineLakeRefiner.refine(cells, level, sampler, grid, DOMAIN, margin,
                 newStats, new TouchedCellMask(grid.size()), new long[8]);
         assertArrayEquals(oldStats, newStats);
+        compareLake(expected, actual);
+        return actual;
+    }
+
+    private static void compareLake(Lake expected, Lake actual) {
         if (expected == null) assertNull(actual);
         else {
             assertNotNull(actual);
@@ -155,6 +241,5 @@ class FineLakeRefinerTest {
             assertEquals(expected.cellsWide(), actual.cellsWide()); assertEquals(expected.cellsHigh(), actual.cellsHigh());
             assertArrayEquals(expected.mask(), actual.mask());
         }
-        return actual;
     }
 }

@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import net.minecraft.core.BlockPos;
 import net.shiroha233.roadweaver.api.outgoing.RiverReadinessBroadcast;
@@ -162,17 +163,14 @@ public final class StreamsPrewarmService {
             int progressStep = Math.max(1, plates.size() / 10);
             List<CompletableFuture<Void>> futures = new ArrayList<>(missing.size());
             for (PlateRef plate : missing) {
-                CompletableFuture<Void> future = state.startupWork.submit(
-                        executor, () -> build(context, plate.key()));
-                // allOf 等计数回调结束，避免失败结果先封口、最后一块错误计数随后被丢弃。
-                CompletableFuture<Void> tracked = future.whenComplete((ignored, failure) -> {
-                    int done = state.startupWork.completedBuild(failure == null);
+                futures.add(state.startupWork.submit(executor, () -> {
+                    int done = state.startupWork.buildPlate(plate.key(),
+                            () -> context.engine().preparePlate(plate.key(), PlateSource.STARTUP));
                     if (done >= 0 && (done == plates.size() || done % progressStep == 0)) {
                         LOGGER.info("Streams startup prewarm progress: {}/{} plates, elapsedMs={}.",
                                 done, plates.size(), elapsedMillis(started));
                     }
-                });
-                futures.add(tracked);
+                }));
             }
             CompletableFuture<Void> combined = CompletableFuture.allOf(
                     futures.toArray(new CompletableFuture[0]));
@@ -184,10 +182,12 @@ public final class StreamsPrewarmService {
                 LOGGER.info("[SR-STARTUP-PHASES] initMs={} cacheMs={} buildMs={} totalMs={} success={}",
                         initialization, beforeBuild - initialization, elapsed - beforeBuild, elapsed, failure == null);
                 if (failure == null) {
+                    int totalRestored = state.startupWork.restored();
+                    int built = state.startupWork.built();
                     LOGGER.info("Streams startup prewarm complete: radius={} chunks, plates={}, "
-                                    + "alreadyReady={}, restoredFromDisk={}, built={}, elapsedMs={}.",
-                            config.startupRadiusChunks(), plates.size(), alreadyReady, restored,
-                            missing.size(), elapsed);
+                                    + "alreadyReady={}, restoredFromDisk={}, built={}, shared={}, elapsedMs={}.",
+                            config.startupRadiusChunks(), plates.size(), alreadyReady, totalRestored,
+                            built, plates.size() - totalRestored - built, elapsed);
                 } else {
                     LOGGER.warn("Streams startup prewarm finished with an error after {} ms",
                             elapsed, unwrap(failure));
@@ -400,7 +400,7 @@ public final class StreamsPrewarmService {
                 return !state.closed && !Thread.currentThread().isInterrupted();
             }
             @Override public boolean ready(PlateKey key) { return isReady(context, key); }
-            @Override public void build(PlateKey key) { StreamsPrewarmService.build(context, key); }
+            @Override public void build(PlateKey key) { context.engine().preparePlate(key, PlateSource.RUNTIME); }
             @Override public void retry(PlateKey key, RuntimePrewarmQueue.Reason reason,
                                         int attempt, long delayNanos, Throwable failure) {
                 state.playerCenters.clear();
@@ -542,16 +542,12 @@ public final class StreamsPrewarmService {
                     states[slot] = 0;
                 } finally {
                     // 未命中也完成了探测，不能让检查计数永远卡在最后几块。
-                    session.cacheChecked();
+                    session.cacheChecked(states[slot]);
                 }
             }));
         }
         CompletableFuture.allOf(priming.toArray(new CompletableFuture[0])).join();
         return states;
-    }
-
-    private static void build(EngineContext context, PlateKey plate) {
-        context.engine().networkFor(plate);
     }
 
     /** 停服后关闭旧池，下次世界启动时再创建新池。 */

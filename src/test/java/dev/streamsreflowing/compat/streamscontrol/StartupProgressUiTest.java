@@ -1,8 +1,14 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -12,22 +18,115 @@ class StartupProgressUiTest {
     @AfterEach void clear() { StreamsStartupProgress.clear(); }
     private RiverStartupSession session() { var s = new RiverStartupSession(() -> {}, () -> {}); s.enter(); return s; }
 
-    @Test void cacheChecksAreVisibleBeforeBuildingAndPercentDoesNotDrop() {
-        var s = session(); s.beginCache(12, 3);
+    @Test void aColdScanAndHalfOfTheActualBuildsShowZeroAndHalfReady() {
+        var s = session(); s.beginCache(144, 7);
         assertTrue(StreamsStartupProgress.snapshot().active());
         assertEquals(StreamsStartupProgress.Stage.CACHE_CHECK, StreamsStartupProgress.snapshot().stage());
-        for (int i = 0; i < 12; i++) s.cacheChecked();
+        for (int i = 0; i < 144; i++) s.cacheChecked(RiverEngine.PLATE_MISSING);
         var cache = StreamsStartupProgress.snapshot();
-        assertEquals(12, cache.checkedPlates()); assertEquals(0, cache.completedPlates());
-        assertEquals(10, cache.percent());
-        s.progress(12, 3, 3);
+        assertEquals(144, cache.checkedPlates());
+        assertEquals(0, cache.completedPlates());
+        assertEquals(0, cache.percent());
+        s.progress(144, 0, 7);
+        for (int i = 0; i < 72; i++) s.buildPlate(new PlateKey(i, 0), () -> PlateSource.Result.BUILT);
         var build = StreamsStartupProgress.snapshot();
         assertEquals(StreamsStartupProgress.Stage.BUILDING, build.stage());
-        assertEquals(3, build.completedPlates()); assertTrue(build.percent() >= cache.percent());
-        assertEquals(4, s.completedBuild(true));
+        assertEquals(72, build.builtPlates());
+        assertEquals(72, build.completedPlates());
+        assertEquals(50, build.percent());
+        for (int i = 72; i < 144; i++) s.buildPlate(new PlateKey(i, 0), () -> PlateSource.Result.BUILT);
         s.finish(true);
         assertEquals(100, StreamsStartupProgress.snapshot().percent());
         assertFalse(StreamsStartupProgress.snapshot().active());
+    }
+
+    @Test void mixedHitsAndLateRestoresCountTheirActualSources() {
+        var s = session();
+        s.beginCache(5, 2);
+        s.cacheChecked(RiverEngine.PLATE_RESTORED);
+        s.cacheChecked(RiverEngine.PLATE_READY);
+        for (int i = 0; i < 3; i++) s.cacheChecked(RiverEngine.PLATE_MISSING);
+        var checking = StreamsStartupProgress.snapshot();
+        assertEquals(5, checking.checkedPlates());
+        assertEquals(2, checking.completedPlates());
+        assertEquals(1, checking.restoredPlates());
+        assertEquals(1, checking.sharedPlates());
+        s.progress(5, 2, 2);
+        assertEquals(checking.percent(), StreamsStartupProgress.snapshot().percent());
+        assertEquals(3, s.buildPlate(new PlateKey(1, 0), () -> PlateSource.Result.RESTORED));
+        assertEquals(4, s.buildPlate(new PlateKey(2, 0), () -> PlateSource.Result.SHARED));
+        assertEquals(5, s.buildPlate(new PlateKey(3, 0), () -> PlateSource.Result.BUILT));
+        s.finish(true);
+        var done = StreamsStartupProgress.snapshot();
+        assertEquals(2, done.alreadyReadyPlates());
+        assertEquals(2, done.restoredPlates());
+        assertEquals(2, done.sharedPlates());
+        assertEquals(1, done.builtPlates());
+        assertEquals(s.restored(), done.restoredPlates());
+        assertEquals(s.built(), done.builtPlates());
+    }
+
+    @Test void slowestPlateExcludesQueuedAndFinishedWorkAndMovesToNextOwner() throws Exception {
+        var s = session();
+        s.progress(3, 0, 2);
+        var first = new PlateKey(4, -2);
+        var second = new PlateKey(-6, 4);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var queue = new ArrayDeque<Runnable>();
+        var queued = s.submit(queue::add, () -> s.buildPlate(new PlateKey(5, 5), () -> PlateSource.Result.BUILT));
+        assertNull(StreamsStartupProgress.snapshot().slowestPlate());
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var running = s.submit(pool, () -> s.buildPlate(first, () -> {
+                started.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return PlateSource.Result.BUILT;
+            }));
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                var current = StreamsStartupProgress.snapshot();
+                assertEquals(first, current.slowestPlate());
+                s.buildPlate(second, () -> {
+                    assertEquals(first, StreamsStartupProgress.snapshot().slowestPlate());
+                    assertTrue(StreamsStartupProgress.snapshot().slowestMillis() >= current.slowestMillis());
+                    release.countDown();
+                    running.join();
+                    assertEquals(second, StreamsStartupProgress.snapshot().slowestPlate());
+                    return PlateSource.Result.BUILT;
+                });
+            } finally {
+                release.countDown();
+            }
+        }
+        assertNull(StreamsStartupProgress.snapshot().slowestPlate());
+        queue.remove().run();
+        queued.join();
+        assertEquals(3, StreamsStartupProgress.snapshot().builtPlates());
+        s.finish(true);
+    }
+
+    @Test void inFlightBuildCannotRemoveTheNextWorldsSlowestPlate() {
+        var old = session();
+        var key = new PlateKey(4, -2);
+        old.progress(1, 0, 1);
+        var fresh = new RiverStartupSession(() -> {}, () -> {});
+        old.buildPlate(key, () -> {
+            fresh.enter();
+            fresh.progress(2, 0, 1);
+            assertNull(StreamsStartupProgress.snapshot().slowestPlate());
+            return PlateSource.Result.BUILT;
+        });
+        assertEquals(0, StreamsStartupProgress.snapshot().completedPlates());
+        fresh.buildPlate(key, () -> {
+            old.close();
+            assertEquals(key, StreamsStartupProgress.snapshot().slowestPlate());
+            return PlateSource.Result.BUILT;
+        });
+        fresh.close();
     }
 
     @Test void engineInitializationFailureIsVisibleBeforeAnyPlateExistsAndStopsTheClock() throws Exception {
@@ -58,7 +157,7 @@ class StartupProgressUiTest {
     @Test void cacheFailurePreservesItsPercentageAndWorkersCountOnlyExecutingTasks() {
         var session = session();
         session.beginCache(10, 3);
-        session.cacheChecked();
+        session.cacheChecked(RiverEngine.PLATE_RESTORED);
         int percent = StreamsStartupProgress.snapshot().percent();
         var queue = new ArrayDeque<Runnable>();
         var future = session.submit(queue::add, () -> assertEquals(1, StreamsStartupProgress.snapshot().activeWorkers()));
@@ -72,21 +171,35 @@ class StartupProgressUiTest {
     }
 
     @Test void failedBuildIsNeverCountedAsSuccessfulAndFailureStaysVisible() {
-        var s = session(); s.beginCache(3, 1); s.cacheChecked(); s.cacheChecked(); s.cacheChecked();
+        var s = session(); s.beginCache(3, 1);
+        s.cacheChecked(RiverEngine.PLATE_READY);
+        s.cacheChecked(RiverEngine.PLATE_MISSING);
+        s.cacheChecked(RiverEngine.PLATE_MISSING);
         s.progress(3, 1, 1);
-        assertEquals(-1, s.completedBuild(false));
+        assertThrows(IllegalStateException.class, () -> s.buildPlate(new PlateKey(4, -2), () -> {
+            throw new IllegalStateException("模拟建板失败");
+        }));
         s.finish(false);
         var failure = StreamsStartupProgress.snapshot();
+        assertNull(failure.slowestPlate());
+        assertEquals(0, failure.builtPlates());
         assertEquals(1, failure.completedPlates()); assertEquals(1, failure.failedPlates());
         assertEquals(StreamsStartupProgress.Stage.FAILED, failure.stage());
         assertFalse(failure.active()); assertTrue(failure.percent() < 100);
     }
 
     @Test void allCachedAndLateOldCallbacksHaveCorrectOwnership() {
-        var old = session(); old.beginCache(2, 1); old.cacheChecked(); old.cacheChecked(); old.progress(2, 2, 1); old.finish(true);
+        var old = session(); old.beginCache(2, 1);
+        old.cacheChecked(RiverEngine.PLATE_RESTORED);
+        old.cacheChecked(RiverEngine.PLATE_RESTORED);
+        old.progress(2, 2, 1); old.finish(true);
+        assertEquals(2, StreamsStartupProgress.snapshot().restoredPlates());
+        assertEquals(0, StreamsStartupProgress.snapshot().builtPlates());
         assertEquals(100, StreamsStartupProgress.snapshot().percent());
         var fresh = session(); fresh.beginCache(10, 2);
-        old.cacheChecked(); old.completedBuild(false); old.close();
+        old.cacheChecked(RiverEngine.PLATE_RESTORED);
+        old.buildPlate(new PlateKey(1, 0), () -> fail("旧世界已经关闭"));
+        old.close();
         var current = StreamsStartupProgress.snapshot();
         assertEquals(0, current.checkedPlates()); assertEquals(0, current.failedPlates());
         assertEquals(StreamsStartupProgress.Stage.CACHE_CHECK, current.stage());
@@ -108,7 +221,7 @@ class StartupProgressUiTest {
         // 从小窗口到4K逻辑尺寸遍历；先断言实际有内容，再核对四条屏幕边界。
         for (int width : new int[] {160, 240, 320, 426, 854, 1920}) {
             for (int height : new int[] {90, 180, 240, 360, 480, 1080}) {
-                for (int rows : new int[] {1, 7, 8, 10, 11}) {
+                for (int rows : new int[] {1, 2, 7, 8, 10, 11}) {
                     var layout = LoadingCardLayout.fit(width, height, 280, rows);
                     assertTrue(layout.width() > 0 && layout.height() > 0);
                     assertTrue(layout.scale() > 0 && layout.scale() <= 1);
@@ -128,7 +241,7 @@ class StartupProgressUiTest {
         long started = work.initialize();
         work.enter();
         work.beginCache(1, 1);
-        work.cacheChecked();
+        work.cacheChecked(RiverEngine.PLATE_RESTORED);
         work.progress(1, 1, 1);
         assertEquals(started, work.initialize());
         work.finish(true);
@@ -140,12 +253,16 @@ class StartupProgressUiTest {
         int start = service.indexOf("state.startupWork.beginCache(");
         int probe = service.indexOf("int[] states = primePlateStates(");
         assertTrue(start >= 0 && probe > start);
-        assertTrue(service.contains("session.cacheChecked();"));
-        assertTrue(service.contains("state.startupWork.completedBuild(failure == null)"));
+        assertTrue(service.contains("session.cacheChecked(states[slot]);"));
+        assertTrue(service.contains("state.startupWork.buildPlate(plate.key(),"));
+        assertTrue(service.contains("preparePlate(plate.key(), PlateSource.STARTUP)"));
         assertTrue(service.contains("state.startupWork.failAndClose();"));
         var renderer = Files.readString(Path.of("src/main/java/dev/streamsreflowing/compat/streamscontrol/client/StreamsLoadingProgressRenderer.java"));
         assertTrue(renderer.contains("case CACHE_CHECK ->"));
         assertTrue(renderer.contains("case FAILED ->"));
+        assertTrue(renderer.contains("snapshot.slowestPlate()"));
+        assertTrue(renderer.contains("snapshot.restoredPlates(), snapshot.builtPlates(), snapshot.sharedPlates()"));
+        assertFalse(renderer.contains("snapshot.percent() + \"%\""));
         assertTrue(renderer.contains("LoadingCardLayout.fit("));
         assertTrue(renderer.contains("graphics.pose().scale(layout.scale(), layout.scale(), 1F)"));
     }

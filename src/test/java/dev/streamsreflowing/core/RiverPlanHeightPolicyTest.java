@@ -12,6 +12,7 @@ import dev.streamsreflowing.core.river.RiverSegment;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +20,78 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 正式计划、洞穴和结构保护共同使用可施工河道，热改不能永久缓存空计划。 */
 class RiverPlanHeightPolicyTest {
+    @Test void allThreeColdQueriesSkipPlateAccessOnlyBelowTheMinimumWaterLevel() throws Exception {
+        Field current = currentConfig();
+        var previous = StreamsPrewarmConfig.current();
+        try {
+            for (int limit : new int[]{1, 61, 62, 63, 140}) {
+                current.set(null, withCeiling(previous, limit));
+                for (int query = 0; query < 3; query++) {
+                    var loads = new AtomicInteger();
+                    var engine = coldRiver(loads::incrementAndGet);
+                    try {
+                        ColumnPlan plan = switch (query) {
+                            case 0 -> engine.plan(0, 0);
+                            case 1 -> engine.planLean(0, 0);
+                            default -> engine.altPlan(0, 0);
+                        };
+                        if (limit < 62) {
+                            assertSame(query == 2 ? null : ColumnPlan.NONE, plan);
+                            assertEquals(0, loads.get());
+                            assertEquals(0, engine.cachedPlateCount());
+                        } else {
+                            assertTrue(loads.get() > 0);
+                            assertNotNull(plan);
+                            assertTrue(plan.inChannel());
+                            assertEquals(62, plan.waterSurfaceY());
+                        }
+                    } finally {
+                        engine.close();
+                    }
+                }
+            }
+        } finally {
+            current.set(null, previous);
+        }
+    }
+
+    @Test void aLiveChangeWhileLoadingCannotPoisonTheEarlierCeilingsCache() throws Exception {
+        var current = currentConfig();
+        var previous = StreamsPrewarmConfig.current();
+        var engine = coldRiver(() -> {
+            try {
+                current.set(null, withCeiling(previous, 1));
+            } catch (IllegalAccessException failure) {
+                throw new AssertionError(failure);
+            }
+        });
+        try {
+            current.set(null, withCeiling(previous, 140));
+            assertSame(ColumnPlan.NONE, engine.plan(0, 0));
+            assertSame(ColumnPlan.NONE, engine.plan(0, 0));
+            current.set(null, withCeiling(previous, 140));
+            assertTrue(engine.plan(0, 0).inChannel());
+        } finally {
+            current.set(null, previous);
+            engine.close();
+        }
+    }
+
+    private static RiverEngine coldRiver(Runnable onLoad) {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("应从夹具读板"));
+        var segments = List.of(new RiverSegment(-64, 0, 62, 3, 64, 0, 62, 3),
+                new RiverSegment(-64, 1, 63, 3, 64, 1, 63, 3));
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey key) {
+                onLoad.run();
+                return NetworkTracer.assemble(key, segments, List.of(), config);
+            }
+            @Override public void save(PlateKey key, RiverNetwork network) { fail("夹具只读"); }
+        });
+        return engine;
+    }
+
     @Test void lightweightPlanAndCaveProtectionChooseTheSamePrimaryChannelAsConstruction() throws Exception {
         Field current = currentConfig();
         StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
@@ -180,6 +253,9 @@ class RiverPlanHeightPolicyTest {
             assertEquals(63, engine.config().seaLevel());
             assertFalse(engine.plan(0, 0).inCorridor(), "高于上限的河道不参与施工");
             assertEquals(0, engine.lakeAt(0, 0).level(), "低于海平面的有效湖泊仍依赖基础河网");
+            assertTrue(engine.inAnyChannel(0, 0), "原始流向查询仍可使用河槽");
+            assertTrue(engine.corridorNearChunk(0, 0, 16));
+            assertEquals(0, (int) (engine.vetoProbeAt(0, 0) >> 32));
             assertEquals(new RiverPreview.Column(true, -3, 0), engine.peekPreview(0, 0).column(0, 0));
             current.set(null, withCeiling(previous, 100));
             assertTrue(engine.plan(0, 0).inChannel(), "提高施工上限后仍须能使用原始河网");

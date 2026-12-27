@@ -43,7 +43,7 @@ public final class StreamsLoadingProgressRenderer {
         int screenWidth = minecraft.getWindow().getGuiScaledWidth();
         int screenHeight = minecraft.getWindow().getGuiScaledHeight();
         // 三模组各自拥有布局和测试，避免为显示进度添加运行期互相依赖。
-        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 280, 1);
+        LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 280, 2);
         int width = layout.width();
         int innerWidth = width - PADDING * 2;
         int bandHeight = layout.bandHeight();
@@ -66,12 +66,14 @@ public final class StreamsLoadingProgressRenderer {
         graphics.fill(left, top, left + 1, bottom, CARD_BORDER);
         graphics.fill(right - 1, top, right, bottom, CARD_BORDER);
 
-        // 标题行显示主题点、名称和总进度。
+        // 已用时间包含初始化和查缓存，河段亮度只对应实际就绪数量。
         drawDot(graphics, x + 3, y + 4, 3, THEME);
         Component title = Component.translatable("plaincraft.streams.loading_progress.title");
-        graphics.drawString(font, title, x + 10, y, TEXT_PRIMARY, false);
-        String pct = snapshot.percent() + "%";
-        graphics.drawString(font, pct, right - PADDING - font.width(pct), y, THEME, false);
+        Component elapsed = Component.translatable("plaincraft.streams.loading_progress.elapsed_only",
+                formatDuration(snapshot.elapsedMillis()));
+        int elapsedX = right - PADDING - font.width(elapsed);
+        drawFitted(graphics, font, title, x + 10, y, elapsedX - x - 14, TEXT_PRIMARY);
+        graphics.drawString(font, elapsed, elapsedX, y, THEME, false);
 
         y += LINE;
         drawBand(graphics, x, y, innerWidth, bandHeight, snapshot);
@@ -80,6 +82,12 @@ public final class StreamsLoadingProgressRenderer {
         drawStepper(graphics, x, y, innerWidth, snapshot);
 
         y += LINE + 4;
+        if (snapshot.totalPlates() > 0) {
+            Component ready = Component.translatable("plaincraft.streams.loading_progress.ready_count",
+                    snapshot.completedPlates(), snapshot.totalPlates());
+            drawFitted(graphics, font, ready, x, y, innerWidth, TEXT_PRIMARY);
+            y += LINE;
+        }
         Component status = switch (snapshot.stage()) {
             case INITIALIZING -> Component.translatable("plaincraft.streams.loading_progress.initializing");
             case CACHE_CHECK -> Component.translatable("plaincraft.streams.loading_progress.cache_check",
@@ -87,18 +95,24 @@ public final class StreamsLoadingProgressRenderer {
             case FAILED -> Component.translatable("plaincraft.streams.loading_progress.failed_phase",
                     Component.translatable("plaincraft.streams.loading_progress.phase."
                             + snapshot.failureStage().name().toLowerCase(Locale.ROOT)), snapshot.failedPlates());
-            default -> Component.translatable("plaincraft.streams.loading_progress.summary",
-                    snapshot.completedPlates(), snapshot.totalPlates(), snapshot.percent());
+            default -> Component.translatable("plaincraft.streams.loading_progress.workers",
+                    snapshot.activeWorkers(), snapshot.buildWorkers(), snapshot.failedPlates());
         };
         drawFitted(graphics, font, status, x, y, innerWidth, TEXT_SECONDARY);
 
-        y += LINE;
-        drawFitted(graphics, font, etaLine(snapshot), x, y, innerWidth, TEXT_MUTED);
-
-        y += LINE + 4;
-        Component detail = Component.translatable("plaincraft.streams.loading_progress.detail",
-                snapshot.alreadyReadyPlates(), snapshot.activeWorkers(), snapshot.buildWorkers());
-        drawFitted(graphics, font, detail, x, y, innerWidth, TEXT_MUTED);
+        if (snapshot.totalPlates() > 0) {
+            y += LINE;
+            Component detail = Component.translatable("plaincraft.streams.loading_progress.sources",
+                    snapshot.restoredPlates(), snapshot.builtPlates(), snapshot.sharedPlates());
+            drawFitted(graphics, font, detail, x, y, innerWidth, TEXT_MUTED);
+        }
+        var plate = snapshot.slowestPlate();
+        if (plate != null) {
+            y += LINE + 4;
+            Component slowest = Component.translatable("plaincraft.streams.loading_progress.slowest",
+                    plate.cx(), plate.cz(), formatDuration(snapshot.slowestMillis()));
+            drawFitted(graphics, font, slowest, x, y, innerWidth, THEME);
+        }
         graphics.flush();
         graphics.pose().popPose();
     }
@@ -224,7 +238,7 @@ public final class StreamsLoadingProgressRenderer {
         int cx = x + width / 2;
         if (snapshot.stage() == StreamsStartupProgress.Stage.FAILED) {
             drawRing(graphics, cx, lineY, 4, 0xFFF18B8B);
-        } else if (snapshot.percent() >= 100) {
+        } else if (snapshot.stage() == StreamsStartupProgress.Stage.FINISHED) {
             drawCheck(graphics, cx, lineY, STEP_DONE);
         } else {
             drawPulse(graphics, cx, lineY, THEME, snapshot.elapsedMillis());
@@ -232,12 +246,6 @@ public final class StreamsLoadingProgressRenderer {
     }
 
     // 文本和基础绘图。
-
-    private static Component etaLine(StreamsStartupProgress.Snapshot snapshot) {
-        // 显示实际已用时间，避免初期不稳定的剩余估计造成误解。
-        return Component.translatable("plaincraft.streams.loading_progress.elapsed_only",
-                formatDuration(snapshot.elapsedMillis()));
-    }
 
     private static void drawCheck(GuiGraphics graphics, int cx, int cy, int color) {
         drawDot(graphics, cx, cy, 4, color);

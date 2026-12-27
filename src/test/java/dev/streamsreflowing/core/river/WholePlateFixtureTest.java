@@ -7,6 +7,7 @@ import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateDomain;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateLattice;
+import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -29,6 +30,20 @@ class WholePlateFixtureTest {
         // 2026-11-23 用拆分前的 NetworkTracer 采集，并分别钉住无河与非空河湖。
         assertEquals("0/0/374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb", signature(coast));
         assertEquals("1878/1/12e0ef17f9c04a2a55a63cf4aa7580ac52100d2c8849b4eb45ed1e2e1609100a", signature(basin));
+    }
+
+    @Test void estimatedTerrainGoesThroughActualMultiLevelTrialsWithFewerColdColumnComputations() throws Exception {
+        var key = new PlateKey(-2, -1);
+        var domain = new PlateDomain(new PlateLattice(SEED, SCALE, 0), key);
+        var cache = new CachingTerrainSampler(terrain(key, true, true), 262144, -1000);
+        var network = NetworkTracer.build(domain, cache, (x, y, z) -> 1.0, CONFIG, SEED);
+        assertEquals("1878/1/12e0ef17f9c04a2a55a63cf4aa7580ac52100d2c8849b4eb45ed1e2e1609100a", signature(network));
+        var stats = cache.stats();
+        long requests = stats.computations() + stats.cacheHits() + stats.sharedWaits();
+        // 90250c2e 在四逻辑核下实测 10195 次请求、6891 次底层计算。并行分片会影响请求数。
+        assertTrue(requests < 10000, "多水位不应重新取得整轮地面列");
+        assertTrue(stats.computations() < 6891, "精确地形计算应低于整窗基线");
+        System.out.printf("Estimated plate requests=%d computations=%d%n", requests, stats.computations());
     }
 
     @Test void seaLevelRiverContinuesIntoAnAdjacentHighRiverButNotTheOcean() {
@@ -89,7 +104,12 @@ class WholePlateFixtureTest {
 
     private static RiverNetwork trace(PlateKey key, boolean bowl) {
         var domain = new PlateDomain(new PlateLattice(SEED, SCALE, 0), key);
-        var terrain = new TerrainSampler() {
+        return NetworkTracer.build(domain, terrain(key, bowl, false), (x, y, z) -> 1.0, CONFIG, SEED);
+    }
+
+    private static TerrainSampler terrain(PlateKey key, boolean bowl, boolean estimated) {
+        return new TerrainSampler() {
+            @Override public boolean hasEstimate() { return estimated; }
             @Override public double height(int x, int z) {
                 int u = x - key.cx() * SCALE, v = z - key.cz() * SCALE;
                 int dx = u - 220, dz = v - 240;
@@ -104,7 +124,6 @@ class WholePlateFixtureTest {
                 return CLASS_LAND;
             }
         };
-        return NetworkTracer.build(domain, terrain, (x, y, z) -> 1.0, CONFIG, SEED);
     }
 
     private static String signature(RiverNetwork net) throws Exception {

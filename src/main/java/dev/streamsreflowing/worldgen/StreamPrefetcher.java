@@ -6,6 +6,7 @@ import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.grid.LowResGrid;
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.NetworkTracer;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.flow.FlowTrace;
@@ -198,7 +199,7 @@ public final class StreamPrefetcher {
             int n3 = Math.min(n2, Math.max(160, minecraftServer.getPlayerList().getViewDistance() * 16));
             HashMap<PlateKey, Double> hashMap = new HashMap<PlateKey, Double>();
             for (ServerPlayer serverPlayer : serverLevel.players()) {
-                StreamPrefetcher.a(riverEngine, serverPlayer.blockPosition(), n3);
+                prefetchView(riverEngine, serverPlayer.blockPosition(), n3, PlateSource.PLAYER_VIEW);
                 if (bl32) continue;
                 object2 = StreamPrefetcher.a(serverPlayer);
                 StreamPrefetcher.a(riverEngine, serverPlayer.blockPosition(), (double[])object2, n2, hashMap);
@@ -216,7 +217,7 @@ public final class StreamPrefetcher {
             Iterator iterator = arrayList2.iterator();
             while (iterator.hasNext()) {
                 Map.Entry entry = (Map.Entry)iterator.next();
-                StreamPrefetcher.a(riverEngine, (PlateKey)entry.getKey(), 0);
+                schedulePrefetch(riverEngine, (PlateKey)entry.getKey(), 0, PlateSource.LOOKAHEAD);
             }
             ServerLevel serverLevel2 = minecraftServer.getLevel(Level.NETHER);
             if (serverLevel2 != null && !serverLevel2.players().isEmpty()) {
@@ -225,7 +226,7 @@ public final class StreamPrefetcher {
                     double d2 = serverPlayer.getX() * d;
                     double d3 = serverPlayer.getZ() * d;
                     for (PlateKey plateKey : riverEngine.platesNear(d2, d3, 0.0)) {
-                        StreamPrefetcher.a(riverEngine, plateKey, 0);
+                        schedulePrefetch(riverEngine, plateKey, 0, PlateSource.PORTAL);
                     }
                 }
             }
@@ -479,7 +480,7 @@ public final class StreamPrefetcher {
             FlowTrace.plateRequests.incrementAndGet();
             ready = false;
         }
-        if (!ready) requestPlates(engine, plates);
+        if (!ready) requestPlates(engine, plates, PlateSource.FLOW_GRID);
         return ready;
     }
 
@@ -500,17 +501,17 @@ public final class StreamPrefetcher {
         return "exec=" + b.getPoolSize() + "/" + b.getCorePoolSize() + " queue=" + b.getQueue().size() + " activeBuilds=" + RiverEngine.activeBuildCount() + " urgentWaiters=" + LowResGrid.urgentWaiterCount();
     }
 
-    private static void a(RiverEngine engine, PlateKey key, int priority) {
+    private static void schedulePrefetch(RiverEngine engine, PlateKey key, int priority, PlateSource source) {
         if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
         long packed = (long)key.cx() << 32 ^ (long)key.cz() & 0xFFFFFFFFL;
         if (!q.add(packed)) return;
         b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
-                () -> prefetchPlate(engine, key, packed, priority)));
+                () -> prefetchPlate(engine, key, packed, priority, source)));
     }
 
-    static CompletableFuture<Void> requestPlates(RiverEngine engine, PlateKey[] keys) {
+    static CompletableFuture<Void> requestPlates(RiverEngine engine, PlateKey[] keys, PlateSource source) {
         // 急件的去重和重试由板块缓存持有，不能被低优先级预取的队列标记挡住。
-        return engine.whenPlatesReady(keys, StreamPrefetcher::enqueueDemand);
+        return engine.whenPlatesReady(keys, StreamPrefetcher::enqueueDemand, source);
     }
 
     private static boolean prefetchAllowed(RiverEngine engine) {
@@ -549,7 +550,7 @@ public final class StreamPrefetcher {
         return false;
     }
 
-    private static void prefetchPlate(RiverEngine engine, PlateKey key, long packed, int priority) {
+    private static void prefetchPlate(RiverEngine engine, PlateKey key, long packed, int priority, PlateSource source) {
         boolean requeued = false;
         try {
             // 启动期低优先级预取不能抢占正式预热采样。
@@ -560,13 +561,13 @@ public final class StreamPrefetcher {
                 if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
                 if (urgentQueued()) {
                     b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
-                            () -> prefetchPlate(engine, key, packed, priority)));
+                            () -> prefetchPlate(engine, key, packed, priority, source)));
                     requeued = true;
                     return;
                 }
                 Thread.sleep(250L);
             }
-            if (!L && prefetchAllowed(engine)) engine.networkFor(key);
+            if (!L && prefetchAllowed(engine)) engine.preparePlate(key, source);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (CancellationException cancelled) {
@@ -597,18 +598,21 @@ public final class StreamPrefetcher {
                     if (b.getQueue().size() >= 256) {
                         return;
                     }
-                    StreamPrefetcher.a(riverEngine, new PlateKey(plateKey.cx() + j, plateKey.cz() + i), 2);
+                    schedulePrefetch(riverEngine, new PlateKey(plateKey.cx() + j, plateKey.cz() + i), 2,
+                            PlateSource.NEIGHBOR);
                 }
             }
         }
     }
 
-    private static void a(RiverEngine riverEngine, BlockPos blockPos, int n) {
-        StreamPrefetcher.a(riverEngine, riverEngine.plateAt(blockPos.getX(), blockPos.getZ()));
-        StreamPrefetcher.a(riverEngine, riverEngine.plateAt(blockPos.getX() + n, blockPos.getZ() + n));
-        StreamPrefetcher.a(riverEngine, riverEngine.plateAt(blockPos.getX() + n, blockPos.getZ() - n));
-        StreamPrefetcher.a(riverEngine, riverEngine.plateAt(blockPos.getX() - n, blockPos.getZ() + n));
-        StreamPrefetcher.a(riverEngine, riverEngine.plateAt(blockPos.getX() - n, blockPos.getZ() - n));
+    private static void prefetchView(RiverEngine engine, BlockPos pos, int radius, PlateSource source) {
+        int x = pos.getX();
+        int z = pos.getZ();
+        scheduleUrgent(engine, engine.plateAt(x, z), source);
+        scheduleUrgent(engine, engine.plateAt(x + radius, z + radius), source);
+        scheduleUrgent(engine, engine.plateAt(x + radius, z - radius), source);
+        scheduleUrgent(engine, engine.plateAt(x - radius, z + radius), source);
+        scheduleUrgent(engine, engine.plateAt(x - radius, z - radius), source);
     }
 
     public static void submitUrgentAt(ServerLevel serverLevel, int n, int n2) {
@@ -621,7 +625,7 @@ public final class StreamPrefetcher {
             RiverEngine riverEngine = StreamsWorldgen.engine(serverLevel);
             int n3 = (int)Math.max(256.0, riverEngine.config().plateScale());
             int n4 = Math.min(n3, Math.max(160, serverLevel.getServer().getPlayerList().getViewDistance() * 16));
-            StreamPrefetcher.a(riverEngine, new BlockPos(n, serverLevel.getSeaLevel(), n2), n4);
+            prefetchView(riverEngine, new BlockPos(n, serverLevel.getSeaLevel(), n2), n4, PlateSource.TELEPORT);
         }
         catch (Throwable throwable) {
             Constants.LOG.warn("Urgent prefetch for teleport destination ({},{}) failed (ignored)", n, n2, throwable);
@@ -649,7 +653,7 @@ public final class StreamPrefetcher {
         }
         LowResGrid.setFocusPoints(new int[]{0, 0});
         PlateKey plateKey = riverEngine.plateAt(0, 0);
-        StreamPrefetcher.a(riverEngine, plateKey);
+        scheduleUrgent(riverEngine, plateKey, PlateSource.ORIGIN);
         HashSet<PlateKey> hashSet = new HashSet<PlateKey>();
         for (int i = -480; i <= 480; i += 160) {
             for (int j = -480; j <= 480; j += 160) {
@@ -659,11 +663,11 @@ public final class StreamPrefetcher {
             }
         }
         for (PlateKey plateKey3 : hashSet) {
-            StreamPrefetcher.a(riverEngine, plateKey3, 0);
+            schedulePrefetch(riverEngine, plateKey3, 0, PlateSource.ORIGIN);
         }
     }
 
-    private static void a(RiverEngine riverEngine, PlateKey plateKey) {
+    private static void scheduleUrgent(RiverEngine riverEngine, PlateKey plateKey, PlateSource source) {
         if (L || !prefetchAllowed(riverEngine) || riverEngine.isPlateCached(plateKey)) {
             return;
         }
@@ -673,7 +677,7 @@ public final class StreamPrefetcher {
         }
         d.execute(new PrioritizedTask(-1, e.getAndIncrement(), () -> {
             try {
-                if (!L && prefetchAllowed(riverEngine)) riverEngine.networkFor(plateKey);
+                if (!L && prefetchAllowed(riverEngine)) riverEngine.preparePlate(plateKey, source);
             } catch (CancellationException cancelled) {
                 if (!riverEngine.isClosed()) Constants.LOG.warn("[SR-URGENT] 河流板块 {} 紧急预取取消", plateKey, cancelled);
             } catch (Throwable failure) {
