@@ -121,6 +121,6 @@ final class LakeLevelTrials {
     static final class Counts {
         long fullWindowColumns, exactRequests;
         long trials, reusedShapes, reusedColumns, groundRequests;
-        long singleFloods, leakChecks, earlyLeaks;
+        long singleFloods, leakChecks, earlyLeaks, waves, peakTargets, borderLeaks;
     }
 }

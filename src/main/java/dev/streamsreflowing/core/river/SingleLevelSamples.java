@@ -18,6 +18,9 @@ final class SingleLevelSamples implements TerrainSampler {
     private final LongAdder requests = new LongAdder();
     private final LongAdder hits = new LongAdder();
     private ColumnCache known;
+    private int waves;
+    private int peakTargets;
+    private boolean borderReached;
     private boolean checked;
     private boolean escaped;
 
@@ -50,7 +53,11 @@ final class SingleLevelSamples implements TerrainSampler {
     }
 
     boolean leaks(List<Integer> frontier, int targets, boolean[] visited, FineLakeRefiner.Window window, int level) {
-        if (checked || targets < 4 * MAX_LINES) return false;
+        waves++;
+        peakTargets = Math.max(peakTargets, targets);
+        if (checked || targets < 4) return false;
+        // 小湖和狭窄出口按实际宽度分配试探线。每圈四个目标最多派出一条。
+        int limit = Math.min(MAX_LINES, targets / 4);
         int left = window.width(), right = -1, top = window.height(), bottom = -1;
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
@@ -64,11 +71,11 @@ final class SingleLevelSamples implements TerrainSampler {
         var paths = new ArrayList<Path>(MAX_LINES);
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
-            if (col == left) add(paths, window, col, row, -1, 0);
-            if (col == right) add(paths, window, col, row, 1, 0);
-            if (row == top) add(paths, window, col, row, 0, -1);
-            if (row == bottom) add(paths, window, col, row, 0, 1);
-            if (paths.size() == MAX_LINES) break;
+            if (col == left) add(paths, limit, window, col, row, -1, 0);
+            if (col == right) add(paths, limit, window, col, row, 1, 0);
+            if (row == top) add(paths, limit, window, col, row, 0, -1);
+            if (row == bottom) add(paths, limit, window, col, row, 0, 1);
+            if (paths.size() == limit) break;
         }
         if (paths.isEmpty()) return false;
         checked = true;
@@ -87,8 +94,8 @@ final class SingleLevelSamples implements TerrainSampler {
         return false;
     }
 
-    private void add(List<Path> paths, FineLakeRefiner.Window window, int col, int row, int dx, int dz) {
-        if (paths.size() < MAX_LINES && window.atBorder(col + MAX_STEPS * dx, row + MAX_STEPS * dz)) {
+    private void add(List<Path> paths, int limit, FineLakeRefiner.Window window, int col, int row, int dx, int dz) {
+        if (paths.size() < limit && window.atBorder(col + MAX_STEPS * dx, row + MAX_STEPS * dz)) {
             paths.add(new Path(col, row, dx, dz));
         }
     }
@@ -131,7 +138,12 @@ final class SingleLevelSamples implements TerrainSampler {
         }
     }
 
+    void reachedBorder() { borderReached = true; }
+
     void report(LakeLevelTrials.Counts counts) {
+        counts.waves += waves;
+        counts.peakTargets = Math.max(counts.peakTargets, peakTargets);
+        if (borderReached) counts.borderLeaks++;
         counts.singleFloods++;
         counts.groundRequests += requests.sum();
         counts.reusedColumns += hits.sum();

@@ -258,6 +258,31 @@ class FineLakeRefinerTest {
                 before.stats().computations(), after.stats().computations());
     }
 
+    @Test void narrowOutletNeedsAllThreeColumnsBeforeEarlyExit() {
+        // 单格宽的低地只有四个前沿目标。中间一格有脊时必须退回常规洪泛。
+        var window = new FineLakeRefiner.Window(64, 64, 17, 17, DOMAIN, 0);
+        List<Integer> frontier = List.of(8 * 17 + 2);
+        boolean[] visited = new boolean[17 * 17];
+        visited[frontier.getFirst()] = true;
+        var clear = new SingleLevelSamples((x, z) -> 42);
+        assertTrue(clear.leaks(frontier, 4, visited, window, 60));
+        var blocked = new SingleLevelSamples((x, z) -> x == 68 ? 60 : 42);
+        assertFalse(blocked.leaks(frontier, 4, visited, window, 60));
+        assertEquals(60, blocked.height(68, 88));
+        var counts = new LakeLevelTrials.Counts();
+        blocked.report(counts);
+        assertEquals(1, counts.reusedColumns);
+        assertEquals(4, counts.peakTargets);
+    }
+
+    @Test void unevenShorelineSchedulesEveryTargetExactlyOnce() {
+        for (int size : new int[]{0, 1, 7, 512, 2670}) {
+            var calls = new java.util.concurrent.atomic.AtomicIntegerArray(size);
+            LowResGrid.parallelForUneven(size, calls::incrementAndGet);
+            for (int i = 0; i < size; i++) assertEquals(1, calls.get(i));
+        }
+    }
+
     @Test void sentinelColumnsCannotCertifyAnEarlyLeak() {
         var grid = grid((x, z) -> 42);
         var pool = cells(grid, 96, 96, 31);

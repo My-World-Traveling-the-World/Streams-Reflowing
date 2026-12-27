@@ -186,7 +186,7 @@ final class FineLakeRefiner {
                 timings[7] += System.nanoTime() - started;
                 return null;
             }
-            LowResGrid.parallelFor(edges.first.size(), edges::sample);
+            LowResGrid.parallelForUneven(edges.first.size(), edges::sample);
             timings[7] += System.nanoTime() - started;
             if (single != null) edges.rememberBlocked(single);
             for (int i = 0; i < edges.size; i++) {
@@ -198,6 +198,7 @@ final class FineLakeRefiner {
                 int col = target % n13;
                 int row = target / n13;
                 if (window.atBorder(col, row)) {
+                    if (single != null) single.reachedBorder();
                     if (Boolean.getBoolean("streamsreflowing.caldiag")) {
                         Constants.LOG.info("[SR-FINEFLOOD] border at {},{} level={} fill={}",
                                 n22 + col * 3, n142 + row * 3, n4, list.size());

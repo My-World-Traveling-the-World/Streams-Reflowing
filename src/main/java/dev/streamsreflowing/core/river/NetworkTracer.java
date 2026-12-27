@@ -696,11 +696,13 @@ public final class NetworkTracer {
             long l14 = lArray[2] + lArray[3] + lArray[4] + lArray[5];
             Constants.LOG.info("[SR-LAKESTEP] plate {}: probes {} ms, redetect {} ms, poolAt {} ms, flood {} ms (fine sampling {} ms of it), other {} ms of {} ms total", plateDomain.key(), lArray[2] / 1000000L, lArray[3] / 1000000L, lArray[4] / 1000000L, lArray[5] / 1000000L, lArray[7] / 1000000L, (l13 - l6 - l14) / 1000000L, (l13 - l6) / 1000000L);
             Constants.LOG.info("[SR-LAKE-REUSE] plate={} fullWindowColumns={} exactRequests={} trials={} "
-                            + "reusedShapes={} reusedColumns={} groundRequests={} singleFloods={} leakChecks={} earlyLeaks={}",
+                            + "reusedShapes={} reusedColumns={} groundRequests={} singleFloods={} leakChecks={} earlyLeaks={} "
+                            + "singleWaves={} peakTargets={} borderLeaks={}",
                     plateDomain.key(), levelCounts.fullWindowColumns, levelCounts.exactRequests,
                     levelCounts.trials, levelCounts.reusedShapes,
                     levelCounts.reusedColumns, levelCounts.groundRequests, levelCounts.singleFloods,
-                    levelCounts.leakChecks, levelCounts.earlyLeaks);
+                    levelCounts.leakChecks, levelCounts.earlyLeaks,
+                    levelCounts.waves, levelCounts.peakTargets, levelCounts.borderLeaks);
         }
         d = d13 * 16.0;
         boolean[] blArray8 = new boolean[n30];

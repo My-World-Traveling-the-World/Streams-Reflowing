@@ -469,6 +469,21 @@ public final class LowResGrid {
         });
     }
 
+    /** 同一圈的高岸只查一次，过水要继续查两列，任务耗时差异大。空闲采样者逐组领取，仍在本圈全部完成后提交。 */
+    public static void parallelForUneven(int groups, IntConsumer sample) {
+        int workers = Math.min(groups, samplerWidth());
+        if (workers <= 1 || groups <= workers) {
+            parallelFor(groups, sample);
+            return;
+        }
+        AtomicInteger next = new AtomicInteger();
+        LowResGrid.a(workers, (from, to) -> {
+            for (int group = next.getAndIncrement(); group < groups; group = next.getAndIncrement()) {
+                sample.accept(group);
+            }
+        });
+    }
+
     public int worldX(int n) {
         return this.originX + n * this.spacing;
     }
