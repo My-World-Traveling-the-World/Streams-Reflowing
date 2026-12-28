@@ -4,7 +4,9 @@
 
 生产网格通过 `WorldgenGridSampler` 提供地形与海洋分类。缓存和计时包装器沿 `gridHeightSource()` 转交。切换到精确地面的板块只在两份高度同源时转交。自行修正高度的包装器默认使用自己的查询，避免批采样越过修正。RTF 或按带修正的高度仍由对应采样器计算。
 
-离线全量 56 份 XML 共 262 项通过，错误、失败、跳过均为零。`StreamsGpuContextTest` 覆盖双层缓存、校准包装、海洋跳过、原位输出、按世界回收和弱引用失效。`build/verify-callback.log` 对应本地构建，`streamsreflowing-2.12.8-fix19.jar` 共 3,429,408 字节，SHA-256 `71c22ca6a10ac53750d1a2b995fb4e6d9f3d9c806623a05b46d81776da7a174e`。实际 GPU 调度待进档核对。
+部署前从 `ffbb81b` 用 JDK 21 离线重跑 `check test --rerun remapJar planContractJar --rerun-tasks`，与上次构建的正式包摘要一致。56 份 XML 共 262 项通过，错误、失败、跳过均为零。`StreamsGpuContextTest` 覆盖双层缓存、校准包装、海洋跳过、原位输出、按世界回收和弱引用失效。日志见 `build/verify-callback-deploy.log`。
+
+10:46:04 已原位替换 WAYFARING 启用的 `streamsreflowing-2.12.8-fix19.jar`。回读 3,429,408 字节，SHA-256 `71c22ca6a10ac53750d1a2b995fb4e6d9f3d9c806623a05b46d81776da7a174e`。客户端内该模组 ID 只出现一次。本批共替换 3 个启用包，另外 521 个文件逐一核对一致。原包和核对清单位于工作区 `_audit/mixin-targets-20261228/deployment/`。实际 GPU 调度待进档核对。
 
 ## 2026-12-28　Q32 河流后台重试清理
 
