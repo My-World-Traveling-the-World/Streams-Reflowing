@@ -1,13 +1,10 @@
-package dev.streamsreflowing.compat.streamscontrol;
+package dev.streamsreflowing.worldgen;
 
-import dev.streamsreflowing.core.river.RiverFlowField;
+import dev.streamsreflowing.compat.streamscontrol.StreamsGpuTerrainSampler;
 import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import dev.streamsreflowing.worldgen.compat.RTFBridge;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Constructor;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Map;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
@@ -17,7 +14,7 @@ import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 使用正式匿名采样器构造函数，离线验证上下文与包装链，不建立世界或启动 OpenCL。 */
+/** 直接构造生产网格采样器，离线验证上下文与包装链。 */
 class StreamsGpuContextTest {
     @BeforeAll static void bootstrap() {
         net.minecraft.SharedConstants.tryDetectVersion();
@@ -56,6 +53,25 @@ class StreamsGpuContextTest {
         TerrainSampler alternate = (x, z) -> 30;
         assertNull(context(sampler(level, alternate, nativeHeight, null)));
         assertNull(context(sampler(level, nativeHeight, nativeHeight, token(RTFBridge.Handle.class))));
+    }
+
+    @Test void correctedSamplerCannotExposeItsNestedNativeHeightByAccident() throws Exception {
+        TerrainSampler nativeHeight = (x, z) -> 70;
+        var source = sampler(token(ServerLevel.class), nativeHeight, nativeHeight, null);
+        TerrainSampler corrected = (x, z) -> source.height(x, z) + 9;
+        assertEquals(79, corrected.height(2, 3));
+        assertNull(context(new CachingTerrainSampler(corrected, 32)));
+    }
+
+    @Test void batchSkipsOceanAndPreservesOrderAndUnusedTail() {
+        TerrainSampler land = (x, z) -> {
+            if (x < 0) fail("海洋列不应送入陆地采样器");
+            return x - z;
+        };
+        var source = sampler(null, land, land, null);
+        var heights = new double[]{0, 0, 0, 99};
+        source.heightsBatch(new int[]{3, -1, 2}, new int[]{3, 0, 7}, heights, 3);
+        assertArrayEquals(new double[]{0, TerrainSampler.OCEAN_SKIP_HEIGHT, -5, 99}, heights);
     }
 
     @Test void closingWorldReleasesItsCachedContextsAndKeepsOtherWorld() throws Exception {
@@ -103,27 +119,9 @@ class StreamsGpuContextTest {
     }
 
     private static TerrainSampler sampler(ServerLevel level, TerrainSampler land,
-                                           TerrainSampler nativeHeight, RTFBridge.Handle rtf)
-            throws Exception {
-        Constructor<?> constructor = Class.forName(
-                "dev.streamsreflowing.worldgen.StreamsWorldgen$1").getDeclaredConstructors()[0];
-        constructor.setAccessible(true);
-        Class<?>[] types = constructor.getParameterTypes();
-        Object[] arguments = new Object[types.length];
-        int terrainIndex = 0;
-        for (int index = 0; index < types.length; index++) {
-            Class<?> type = types[index];
-            if (type == boolean.class) arguments[index] = index == 0;
-            else if (type == int.class) arguments[index] = 0;
-            else if (type == TerrainSampler.class) arguments[index] = terrainIndex++ == 0 ? land : nativeHeight;
-            else if (type == ServerLevel.class) arguments[index] = level;
-            else if (type == RTFBridge.Handle.class) arguments[index] = rtf;
-            else if (type == RiverFlowField.BiomeClass.class) {
-                arguments[index] = (RiverFlowField.BiomeClass) (x, z) -> x < 0 ? 2 : 0;
-            } else if (type == ArrayList.class) arguments[index] = new ArrayList<>();
-            else if (type == HashSet.class) arguments[index] = new HashSet<>();
-        }
-        return (TerrainSampler) constructor.newInstance(arguments);
+                                          TerrainSampler nativeHeight, RTFBridge.Handle rtf) {
+        return new WorldgenGridSampler(level, land, nativeHeight, true, rtf,
+                (x, z) -> x < 0 ? TerrainSampler.CLASS_OCEAN : TerrainSampler.CLASS_LAND);
     }
 
     private static Object context(TerrainSampler sampler) throws Exception {

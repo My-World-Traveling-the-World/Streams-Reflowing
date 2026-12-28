@@ -3,11 +3,9 @@ package dev.streamsreflowing.compat.streamscontrol;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,16 +22,11 @@ import java.util.concurrent.atomic.AtomicLong;
 import dev.streamsreflowing.compat.streamscontrol.gpu.AccurateHeightSample;
 import dev.streamsreflowing.compat.streamscontrol.gpu.AccurateSamplingStats;
 import dev.streamsreflowing.compat.streamscontrol.gpu.StreamsExactOpenCLBackend;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BiomeTags;
-import net.minecraft.world.level.biome.BiomeSource;
-import net.minecraft.world.level.biome.Climate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Owns Streams' exact OpenCL terrain sampler without calling RoadWeaver at runtime. */
+/** 河流独立管理精确地形采样，根据网格来源决定能否使用 OpenCL。 */
 public final class StreamsGpuTerrainSampler {
     private static final Logger LOGGER = LoggerFactory.getLogger("PlainCraft Streams GPU");
     private static final int MIN_HYBRID_COLUMNS = 256;
@@ -422,247 +415,22 @@ public final class StreamsGpuTerrainSampler {
             if (cached != null) {
                 return cached;
             }
-            SamplerContext found = findContext(sampler, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+            TerrainSampler origin = sampler.gridHeightSource();
+            SamplerContext found = origin instanceof ContextSource source ? source.gpuContext() : null;
             if (found != null) {
                 CONTEXTS.put(sampler, new WeakReference<>(found));
             } else {
-                logOnce("sampler-chain:" + sampler.getClass().getName(),
-                        "Streams GPU sampling could not locate an exact StreamsWorldgen sampler. chain="
-                                + samplerChain(sampler));
+                String name = origin.getClass().getName();
+                logOnce("sampler-source:" + name, "河流网格使用采样器自身的高度计算，来源 " + name);
             }
             return found;
         }
-    }
-
-    private static SamplerContext findContext(TerrainSampler sampler, Set<Object> visited, int depth) {
-        if (sampler == null || depth > 10 || !visited.add(sampler)) {
-            return null;
-        }
-        WeakReference<SamplerContext> reference = CONTEXTS.get(sampler);
-        SamplerContext cached = reference == null ? null : reference.get();
-        if (cached != null) {
-            return cached;
-        }
-        if (sampler instanceof ContextSource source) {
-            return source.gpuContext();
-        }
-        if (sampler.getClass().getName().equals("dev.streamsreflowing.worldgen.StreamsWorldgen$1")) {
-            return inspectBaseSampler(sampler);
-        }
-        for (Field field : allFields(sampler.getClass())) {
-            if (!TerrainSampler.class.isAssignableFrom(field.getType())) {
-                continue;
-            }
-            try {
-                field.setAccessible(true);
-                Object nested = field.get(sampler);
-                if (nested instanceof TerrainSampler child) {
-                    SamplerContext context = findContext(child, visited, depth + 1);
-                    if (context != null) {
-                        return context;
-                    }
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-            }
-        }
-        return null;
-    }
-
-    private static SamplerContext inspectBaseSampler(TerrainSampler sampler) {
-        ServerLevel level = read(sampler, "val$level", ServerLevel.class);
-        TerrainSampler landHeight = read(sampler, "val$landHeight", TerrainSampler.class);
-        TerrainSampler realHeight = read(sampler, "val$realHeight", TerrainSampler.class);
-        Boolean fastOceanSkip = read(sampler, "val$fastOceanSkip", Boolean.class);
-        BiomeSource biomeSource = read(sampler, "val$biomeSource", BiomeSource.class);
-        Climate.Sampler climateSampler = read(sampler, "val$climateSampler", Climate.Sampler.class);
-        Integer oceanProbeY = read(sampler, "val$oceanProbeY", Integer.class);
-
-        // Streams 2.12.x is compiled without the captured-variable field names.
-        // Its anonymous sampler keeps the same semantic layout, so recover only
-        // the fields needed for exact GPU sampling by type and adjacent fields.
-        if (level == null || landHeight == null || realHeight == null || fastOceanSkip == null) {
-            ObfuscatedSamplerFields fields = inspectObfuscatedSampler(sampler);
-            if (fields != null) {
-                if (level == null) {
-                    level = fields.level();
-                }
-                if (landHeight == null) {
-                    landHeight = fields.landHeight();
-                }
-                if (realHeight == null) {
-                    realHeight = fields.realHeight();
-                }
-                if (fastOceanSkip == null) {
-                    fastOceanSkip = fields.fastOceanSkip();
-                }
-                if (biomeSource == null) {
-                    biomeSource = fields.biomeSource();
-                }
-                if (climateSampler == null) {
-                    climateSampler = fields.climateSampler();
-                }
-                if (oceanProbeY == null) {
-                    oceanProbeY = fields.oceanProbeY();
-                }
-            }
-        }
-        if (level == null || landHeight == null || realHeight == null || landHeight != realHeight
-                || fastOceanSkip == null) {
-            if (landHeight != null && realHeight != null && landHeight != realHeight) {
-                logOnce("non-exact-preset",
-                        "Streams GPU sampling bypassed because the selected terrain preset is not full accuracy; "
-                                + "the selected Streams algorithm remains authoritative.");
-            } else {
-                logOnce("base-fields-missing",
-                        "Streams GPU sampling found StreamsWorldgen$1 but required runtime fields were missing: "
-                                + "level=" + (level != null) + ", landHeight=" + (landHeight != null)
-                                + ", realHeight=" + (realHeight != null)
-                                + ", fastOceanSkip=" + (fastOceanSkip != null) + ".");
-            }
-            return null;
-        }
-        if (fastOceanSkip && (biomeSource == null || climateSampler == null || oceanProbeY == null)) {
-            logOnce("ocean-fields-missing",
-                    "Streams GPU sampling could not preserve fast-ocean skipping because biome runtime fields were missing.");
-            return null;
-        }
-        logOnce("sampler-context-ready",
-                "Streams GPU sampler context resolved: dimension=" + level.dimension().location()
-                        + ", fastOceanSkip=" + fastOceanSkip + ", exactTerrain=true.");
-        BiomeSource source = biomeSource;
-        Climate.Sampler climate = climateSampler;
-        int probeY = oceanProbeY == null ? 0 : oceanProbeY;
-        RiverFlowField.BiomeClass classifier = (x, z) -> {
-            boolean ocean = source.getNoiseBiome(
-                    QuartPos.fromBlock(x), probeY, QuartPos.fromBlock(z), climate)
-                    .is(BiomeTags.IS_OCEAN);
-            return ocean ? 2 : 0;
-        };
-        return new SamplerContext(level, landHeight, fastOceanSkip, classifier);
-    }
-
-    private static ObfuscatedSamplerFields inspectObfuscatedSampler(TerrainSampler sampler) {
-        List<Field> fields = allFields(sampler.getClass());
-        ServerLevel level = null;
-        BiomeSource biomeSource = null;
-        Climate.Sampler climateSampler = null;
-        Integer oceanProbeY = null;
-        TerrainSampler landHeight = null;
-        TerrainSampler realHeight = null;
-        Boolean fastOceanSkip = null;
-        int fastFlagIndex = -1;
-        int correctionIndex = -1;
-
-        for (int index = 0; index < fields.size(); index++) {
-            Field field = fields.get(index);
-            Object value;
-            try {
-                field.setAccessible(true);
-                value = field.get(sampler);
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                continue;
-            }
-            if (level == null && value instanceof ServerLevel serverLevel) {
-                level = serverLevel;
-            }
-            if (biomeSource == null && value instanceof BiomeSource source) {
-                biomeSource = source;
-            }
-            if (climateSampler == null && value instanceof Climate.Sampler climate) {
-                climateSampler = climate;
-            }
-            if (field.getType() == boolean.class && index + 1 < fields.size()
-                    && TerrainSampler.class.isAssignableFrom(fields.get(index + 1).getType())
-                    && index > 0 && fields.get(index - 1).getType().getName().contains("BiomeClass")) {
-                fastFlagIndex = index;
-                fastOceanSkip = (Boolean) value;
-                landHeight = readFieldValue(sampler, fields.get(index + 1), TerrainSampler.class);
-            }
-            if (oceanProbeY == null && field.getType() == boolean.class && index > 0
-                    && TerrainSampler.class.isAssignableFrom(fields.get(index - 1).getType())
-                    && index + 1 < fields.size() && fields.get(index + 1).getType() == int.class) {
-                oceanProbeY = readFieldValue(sampler, fields.get(index + 1), Integer.class);
-            }
-            if (field.getType().getName().contains("BandCorrection")) {
-                correctionIndex = index;
-            }
-        }
-        if (correctionIndex >= 0 && correctionIndex + 1 < fields.size()) {
-            realHeight = readFieldValue(sampler, fields.get(correctionIndex + 1), TerrainSampler.class);
-        }
-        if (fastFlagIndex < 0 || level == null || landHeight == null || realHeight == null
-                || fastOceanSkip == null) {
-            return null;
-        }
-        LOGGER.info("Streams GPU sampler context recovered from obfuscated Streams 2.12 layout.");
-        return new ObfuscatedSamplerFields(level, biomeSource, climateSampler, oceanProbeY,
-                landHeight, realHeight, fastOceanSkip);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> T readFieldValue(Object owner, Field field, Class<T> type) {
-        try {
-            field.setAccessible(true);
-            Object value = field.get(owner);
-            return value == null || !type.isInstance(value) ? null : (T) value;
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            return null;
-        }
-    }
-
-    private static String samplerChain(TerrainSampler sampler) {
-        List<String> chain = new ArrayList<>();
-        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        TerrainSampler current = sampler;
-        while (current != null && chain.size() < 12 && visited.add(current)) {
-            chain.add(current.getClass().getName());
-            TerrainSampler next = null;
-            for (Field field : allFields(current.getClass())) {
-                if (!TerrainSampler.class.isAssignableFrom(field.getType())) {
-                    continue;
-                }
-                try {
-                    field.setAccessible(true);
-                    if (field.get(current) instanceof TerrainSampler nested) {
-                        next = nested;
-                        break;
-                    }
-                } catch (ReflectiveOperationException | RuntimeException ignored) {
-                }
-            }
-            current = next;
-        }
-        return String.join(" -> ", chain);
     }
 
     private static void logOnce(String key, String message) {
         if (LOGGED_DIAGNOSTICS.add(key)) {
             LOGGER.info(message);
         }
-    }
-
-    private static List<Field> allFields(Class<?> type) {
-        List<Field> fields = new ArrayList<>();
-        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            Collections.addAll(fields, current.getDeclaredFields());
-        }
-        return fields;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> T read(Object owner, String name, Class<T> boxedType) {
-        for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                Object value = field.get(owner);
-                return value == null || !boxedType.isInstance(value) ? null : (T) value;
-            } catch (NoSuchFieldException ignored) {
-            } catch (ReflectiveOperationException | RuntimeException failure) {
-                return null;
-            }
-        }
-        return null;
     }
 
     /** 正式采样器显式声明精确高度与同源海洋分类，避免依赖匿名类捕获字段布局。 */
@@ -675,12 +443,6 @@ public final class StreamsGpuTerrainSampler {
         boolean isOcean(int x, int z) {
             return fastOceanSkip && oceanClassifier.classify(x, z) == 2;
         }
-    }
-
-    private record ObfuscatedSamplerFields(ServerLevel level, BiomeSource biomeSource,
-                                           Climate.Sampler climateSampler, Integer oceanProbeY,
-                                           TerrainSampler landHeight, TerrainSampler realHeight,
-                                           Boolean fastOceanSkip) {
     }
 
     private record GpuPlan(int columns, long maxOutstandingColumns, int minimumColumns) {

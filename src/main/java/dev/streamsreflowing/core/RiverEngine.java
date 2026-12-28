@@ -214,6 +214,11 @@ public final class RiverEngine {
         var skipped = new LongAdder();
         TerrainSampler terrainSampler2 = new TerrainSampler(){
 
+            @Override
+            public TerrainSampler gridHeightSource() {
+                return terrainSampler.gridHeightSource();
+            }
+
             private double record(long started, double value) {
                 SampleTimer.height(started);
                 if (value == OCEAN_SKIP_HEIGHT) skipped.increment();
@@ -344,6 +349,15 @@ public final class RiverEngine {
 
     private static TerrainSampler a(final TerrainSampler terrainSampler) {
         return new TerrainSampler(){
+
+            @Override
+            public TerrainSampler gridHeightSource() {
+                // 本板切换到精确地面后，仅在普通高度和精确地面同源时允许批采样。
+                return switch (terrainSampler.heightQuerySharing()) {
+                    case ALL_GROUND, HEIGHT_EXACT -> terrainSampler.gridHeightSource();
+                    default -> this;
+                };
+            }
 
             @Override
             public int waterBiomeClass(int n, int n2) {

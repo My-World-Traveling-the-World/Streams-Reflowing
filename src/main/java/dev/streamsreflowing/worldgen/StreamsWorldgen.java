@@ -4,7 +4,6 @@
 package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.Constants;
-import dev.streamsreflowing.compat.streamscontrol.StreamsGpuTerrainSampler;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateSource;
@@ -66,7 +65,6 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.storage.LevelResource;
 import dev.streamsreflowing.worldgen.StreamTerrainCalibration.FastCal;
-import dev.streamsreflowing.worldgen.StreamTerrainCalibration.BandCorrection;
 import dev.streamsreflowing.worldgen.StreamTerrainCalibration.MutableCtx;
 
 public final class StreamsWorldgen {
@@ -162,7 +160,6 @@ public final class StreamsWorldgen {
         Map<ServerLevel, RiverEngine> map = a;
         synchronized (map) {
             double d2;
-            int n5;
             RiverEngine riverEngine = a.get(serverLevel);
             if (riverEngine != null && !riverEngine.isClosed()) return riverEngine;
             ChunkGenerator chunkGenerator = serverLevel.getChunkSource().getGenerator();
@@ -189,65 +186,25 @@ public final class StreamsWorldgen {
                 hashSet.add(resourceLocation);
             }
             final boolean bl = !arrayList.isEmpty() || !hashSet.isEmpty();
-            boolean bl4 = Services.PLATFORM.fastOceanSkip();
+            boolean fastOceanSkip = Services.PLATFORM.fastOceanSkip();
             final RTFBridge.Handle handle = Boolean.getBoolean("streamsreflowing.nortfheights") ? null : RTFBridge.handleFor(randomState);
             final RiverFlowField.BiomeClass biomeClass = Boolean.getBoolean("streamsreflowing.noshareoceancache") ? (n, n2) -> biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(chunkGenerator.getSeaLevel()), QuartPos.fromBlock(n2), sampler).is(BiomeTags.IS_OCEAN) ? 2 : 0 : RiverFlowFields.classifierFor(serverLevel);
-            int n7 = QuartPos.fromBlock(chunkGenerator.getSeaLevel());
-            n5 = chunkGenerator.getSeaLevel();
+            int seaLevel = chunkGenerator.getSeaLevel();
             StreamBiomeBridge.landProbe = (n, n2, n3) -> biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(n2), QuartPos.fromBlock(n3), sampler);
-            FastCal fastCal = StreamTerrainCalibration.estimate(chunkGenerator, randomState, biomeSource, sampler, n7, terrainSampler, serverLevel);
-            FastCal fastCal2 = fastCal.gradePolicy() >= 1 || Boolean.getBoolean("streamsreflowing.hybridgrid") ? fastCal : new FastCal(terrainSampler, null, false, 0, null, null);
-            if (fastCal2.gradePolicy() >= 1) {
+            FastCal fastCal = StreamTerrainCalibration.estimate(chunkGenerator, randomState, biomeSource, sampler,
+                    QuartPos.fromBlock(seaLevel), terrainSampler, serverLevel);
+            FastCal calibration = fastCal.gradePolicy() >= 1 || Boolean.getBoolean("streamsreflowing.hybridgrid") ? fastCal : new FastCal(terrainSampler, null, false, 0, null, null);
+            if (calibration.gradePolicy() >= 1) {
                 Constants.LOG.info("Streams Reflowing: fast terrain mode ENABLED for {}.", (Object)serverLevel.dimension().location());
-            } else if (fastCal2.hybridGrid()) {
+            } else if (calibration.hybridGrid()) {
                 Constants.LOG.info("Streams Reflowing: fast terrain mode PARTIALLY enabled for {}.", (Object)serverLevel.dimension().location());
             } else {
                 Constants.LOG.info("Streams Reflowing: fast terrain mode OFF for {}.", (Object)serverLevel.dimension().location());
             }
-            TerrainSampler terrainSampler2 = fastCal2.land();
-            TerrainSampler terrainSampler3 = fastCal2.estimator();
-            boolean bl2 = fastCal2.hybridGrid();
-            int n8 = fastCal2.gradePolicy();
-            BandCorrection bandCorrection = fastCal2.corr();
-            TerrainSampler terrainSampler4 = fastCal2.rawEst();
-            boolean bl3 = fastCal2.baked();
-            DensityFunction densityFunction = null;
-            if (chunkGenerator instanceof NoiseBasedChunkGenerator) {
-                densityFunction = randomState.router().initialDensityWithoutJaggedness();
-            }
-            DensityFunction densityFunction2 = densityFunction;
-            TerrainSampler terrainSampler5 = new StreamsGpuTerrainSampler.ContextSource(){
-                final /* synthetic */ boolean h;
-                final /* synthetic */ TerrainSampler i;
-                final /* synthetic */ int j;
-                final /* synthetic */ TerrainSampler k;
-                final /* synthetic */ BandCorrection l;
-                final /* synthetic */ TerrainSampler m;
-                final /* synthetic */ boolean n;
-                final /* synthetic */ TerrainSampler o;
-                final /* synthetic */ boolean p;
-                final /* synthetic */ int q;
-                final /* synthetic */ ChunkGenerator r;
-                final /* synthetic */ ServerLevel s;
-                final /* synthetic */ RandomState t;
-                final /* synthetic */ DensityFunction u;
-                {
-                    this.h = bl4;
-                    this.i = terrainSampler2;
-                    this.j = n8;
-                    this.k = terrainSampler4;
-                    this.l = bandCorrection;
-                    this.m = terrainSampler;
-                    this.n = bl3;
-                    this.o = terrainSampler3;
-                    this.p = bl2;
-                    this.q = n5;
-                    this.r = chunkGenerator;
-                    this.s = serverLevel;
-                    this.t = randomState;
-                    this.u = densityFunction2;
-                }
-
+            DensityFunction density = chunkGenerator instanceof NoiseBasedChunkGenerator
+                    ? randomState.router().initialDensityWithoutJaggedness() : null;
+            TerrainSampler gridSampler = new WorldgenGridSampler(
+                    serverLevel, calibration.land(), terrainSampler, fastOceanSkip, handle, biomeClass) {
                 @Override
                 public boolean outletBiomeOk(int n, int n2, int n3) {
                     if (!bl) {
@@ -287,108 +244,42 @@ public final class StreamsWorldgen {
                 }
 
                 @Override
-                public double height(int n, int n2) {
-                    double known = knownGridHeight(n, n2);
-                    return Double.isNaN(known) ? sampleGridHeight(n, n2) : known;
-                }
-
-                @Override
-                public double knownGridHeight(int x, int z) {
-                    // 与原始取高共用海平面分类器，RTF 的河道标记不能代替海洋判定。
-                    return this.h && biomeClass.classify(x, z) == CLASS_OCEAN ? OCEAN_SKIP_HEIGHT : Double.NaN;
-                }
-
-                @Override
-                public double sampleGridHeight(int x, int z) {
-                    return handle != null ? handle.height(x, z) : this.i.height(x, z);
-                }
-
-                @Override
-                public boolean batchCapable() {
-                    return false;
-                }
-
-                @Override
-                public StreamsGpuTerrainSampler.SamplerContext gpuContext() {
-                    // 分段修正与可选 RTF 高度仍由各自采样器负责。
-                    if (handle != null || this.i != this.m) {
-                        return null;
-                    }
-                    return new StreamsGpuTerrainSampler.SamplerContext(
-                            this.s, this.i, this.h, biomeClass);
-                }
-
-                @Override
-                public void heightsBatch(int[] nArray, int[] nArray2, double[] dArray, int n) {
-                    int n2;
-                    int[] nArray3 = new int[n];
-                    int[] nArray4 = new int[n];
-                    int[] nArray5 = new int[n];
-                    int n3 = 0;
-                    for (int i = 0; i < n; ++i) {
-                        if (this.h && biomeClass.classify(nArray[i], nArray2[i]) == 2) {
-                            dArray[i] = -1000.0;
-                            continue;
-                        }
-                        nArray3[n3] = nArray[i];
-                        nArray4[n3] = nArray2[i];
-                        nArray5[n3] = i;
-                        ++n3;
-                    }
-                    if (n3 == 0) {
-                        return;
-                    }
-                    double[] dArray2 = new double[n3];
-                    for (n2 = 0; n2 < n3; ++n2) {
-                        dArray2[n2] = this.i.height(nArray3[n2], nArray4[n2]);
-                    }
-                    for (n2 = 0; n2 < n3; ++n2) {
-                        dArray[nArray5[n2]] = dArray2[n2];
-                    }
-                }
-
-                @Override
                 public double groundHeight(int n, int n2) {
                     double d;
-                    if (this.j == 2) {
+                    if (calibration.gradePolicy() == 2) {
                         return this.height(n, n2);
                     }
-                    if (this.j == 1 && this.l.gradeSafe(d = this.k.height(n, n2))) {
-                        return this.l.correct(d) - 1.0;
+                    if (calibration.gradePolicy() == 1 && calibration.corr().gradeSafe(d = calibration.rawEst().height(n, n2))) {
+                        return calibration.corr().correct(d) - 1.0;
                     }
-                    return this.h && biomeClass.classify(n, n2) == 2 ? -1000.0 : this.m.height(n, n2);
-                }
-
-                @Override
-                public double groundHeightExact(int n, int n2) {
-                    return this.h && biomeClass.classify(n, n2) == 2 ? -1000.0 : this.m.height(n, n2);
+                    return groundHeightExact(n, n2);
                 }
 
                 @Override
                 public HeightQuerySharing heightQuerySharing() {
                     // RTF 高度、分段修正和海面高度各有独立语义；只合并已知同源的分支。
-                    return HeightQuerySharing.forGradePolicy(this.j, handle == null && this.i == this.m);
+                    return HeightQuerySharing.forGradePolicy(calibration.gradePolicy(), handle == null && calibration.land() == terrainSampler);
                 }
 
                 @Override
                 public boolean bakedCalibration() {
-                    return this.n;
+                    return calibration.baked();
                 }
 
                 @Override
                 public boolean hasEstimate() {
-                    return handle != null || this.o != null;
+                    return handle != null || calibration.estimator() != null;
                 }
 
                 @Override
                 public boolean useHybridGridFill() {
-                    return this.p;
+                    return calibration.hybridGrid();
                 }
 
                 @Override
                 public double estimate(int n, int n2) {
-                    if (this.o != null) {
-                        return this.o.height(n, n2);
+                    if (calibration.estimator() != null) {
+                        return calibration.estimator().height(n, n2);
                     }
                     return handle != null ? handle.height(n, n2) : this.height(n, n2);
                 }
@@ -396,24 +287,24 @@ public final class StreamsWorldgen {
                 @Override
                 public double surfaceHeight(int n, int n2) {
                     if (biomeClass.classify(n, n2) == 2) {
-                        return this.q;
+                        return seaLevel;
                     }
-                    return this.r.getBaseHeight(n, n2, Heightmap.Types.WORLD_SURFACE_WG, this.s, this.t);
+                    return chunkGenerator.getBaseHeight(n, n2, Heightmap.Types.WORLD_SURFACE_WG, serverLevel, randomState);
                 }
 
                 @Override
                 public boolean openAt(int n, int n2, int n3) {
-                    if (this.u == null) {
+                    if (density == null) {
                         return (double)n2 > this.height(n, n3);
                     }
                     MutableCtx mutableCtx = OPEN_CTX.get();
                     mutableCtx.x = n;
                     mutableCtx.y = n2;
                     mutableCtx.z = n3;
-                    return this.u.compute(mutableCtx) <= 0.390625;
+                    return density.compute(mutableCtx) <= 0.390625;
                 }
             };
-            CachingTerrainSampler cachingTerrainSampler = new CachingTerrainSampler(terrainSampler5, 262144, -1000.0);
+            CachingTerrainSampler cachingTerrainSampler = new CachingTerrainSampler(gridSampler, 262144, -1000.0);
             WetnessSampler wetnessSampler = (n, n2, n3) -> Services.PLATFORM.biomeWetness(biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(n2), QuartPos.fromBlock(n3), sampler));
             int n9 = Services.PLATFORM.gridSpacing();
             RiverEngine riverEngine2 = new RiverEngine(l, StreamsConfig.defaults(n9, Services.PLATFORM.widthScale(), Services.PLATFORM.plateScale(), Services.PLATFORM.terrainSampleSpacing(), Services.PLATFORM.valleySnapRadius()).withMinRiverAccumulation(6.0).withWetnessMultiplier(Services.PLATFORM.wetnessMultiplier()).withWetnessDryFloor(Services.PLATFORM.wetnessDryFloor()).withLakeArea(Services.PLATFORM.generateLakes() ? Services.PLATFORM.lakeMinArea() : Double.MAX_VALUE, Services.PLATFORM.lakeMaxArea()).withMinSeaChainNodes(Services.PLATFORM.minStreamLength() / n9).withOutletBiomes(Services.PLATFORM.outletBiomes()).withConnect(Services.PLATFORM.connectNearbyWater(), Services.PLATFORM.connectRadius()).withSinkRooted(Services.PLATFORM.sinkRooted()).withGrowDensity(Services.PLATFORM.growDensity()).withConfineToBanks(Services.PLATFORM.confineToBanks()).withContainmentBerm(Services.PLATFORM.containmentBerm()).withAppearance(Services.PLATFORM.meanderStrength(), Services.PLATFORM.baseWidth(), Services.PLATFORM.maxWidth(), Services.PLATFORM.streamDepth()).withBankNoise(Services.PLATFORM.bankNoise()), cachingTerrainSampler, wetnessSampler);
@@ -455,7 +346,7 @@ public final class StreamsWorldgen {
             catch (RuntimeException runtimeException2) {
                 Constants.LOG.warn("River network cache unavailable; networks won't persist this session ({})", (Object)runtimeException2.toString());
             }
-            if (bl3 || n8 >= 1 || bl2) {
+            if (calibration.baked() || calibration.gradePolicy() >= 1 || calibration.hybridGrid()) {
                 try {
                     String string3 = serverLevel.dimension().location().toString().replace(':', '_').replace('/', '_');
                     Path path3 = serverLevel.getServer().getWorldPath(LevelResource.ROOT).resolve("streamsreflowing").resolve(string3);

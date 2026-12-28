@@ -43,6 +43,7 @@ public final class CachingTerrainSampler implements TerrainSampler {
         };
     }
 
+    @Override public TerrainSampler gridHeightSource() { return delegate.gridHeightSource(); }
     @Override public double height(int x, int z) { return heights.get(x, z); }
     @Override public double knownGridHeight(int x, int z) {
         Double cached = heights.values.get(ColumnKey.of(x, z));

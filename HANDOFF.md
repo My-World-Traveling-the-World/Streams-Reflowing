@@ -1,5 +1,11 @@
 # 河流开发指南与交接
 
+## 2026-12-28　采样来源显式传递
+
+生产网格通过 `WorldgenGridSampler` 提供地形与海洋分类。缓存和计时包装器沿 `gridHeightSource()` 转交。切换到精确地面的板块只在两份高度同源时转交。自行修正高度的包装器默认使用自己的查询，避免批采样越过修正。RTF 或按带修正的高度仍由对应采样器计算。
+
+离线全量 56 份 XML 共 262 项通过，错误、失败、跳过均为零。`StreamsGpuContextTest` 覆盖双层缓存、校准包装、海洋跳过、原位输出、按世界回收和弱引用失效。`build/verify-callback.log` 对应本地构建，`streamsreflowing-2.12.8-fix19.jar` 共 3,429,408 字节，SHA-256 `71c22ca6a10ac53750d1a2b995fb4e6d9f3d9c806623a05b46d81776da7a174e`。实际 GPU 调度待进档核对。
+
 ## 2026-12-28　Q32 河流后台重试清理
 
 09:51:56 已替换 WAYFARING 启用的河流包并按下方摘要回读确认。原包在工作区 `_audit/Q26-Q32-20261228/originals`，联合核对见同目录 `manifest.json`。本次共替换河流、长城、道路、Chunky AutoGen 4 个文件，另外 520 个摘要一致。

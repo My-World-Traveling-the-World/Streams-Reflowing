@@ -29,6 +29,11 @@ public interface TerrainSampler {
 
     public double height(int var1, int var2);
 
+    /** 只有不改变网格高度的包装器才向下转交批采样。带校准值的包装器保留自己的取高逻辑。 */
+    default TerrainSampler gridHeightSource() {
+        return this;
+    }
+
     /** 粗网格先查已完成列及确定的海洋哨兵。NaN 表示该角点仍需送采样池。 */
     default double knownGridHeight(int x, int z) {
         return Double.NaN;
