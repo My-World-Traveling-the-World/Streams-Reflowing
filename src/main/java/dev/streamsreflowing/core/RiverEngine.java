@@ -38,6 +38,20 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntConsumer;
 
 public final class RiverEngine {
+    private volatile SanctuaryAreas sanctuaries = SanctuaryAreas.EMPTY;
+
+    public void setSanctuaries(SanctuaryAreas areas) {
+        sanctuaries = areas;
+    }
+
+    public SanctuaryAreas sanctuaries() {
+        return sanctuaries;
+    }
+
+    public boolean inSanctuary(int x, int z) {
+        return sanctuaries.contains(x, z);
+    }
+
     public static final double OCEAN_SKIP_HEIGHT = -1000.0;
     public static final double RIVER_SKIP_HEIGHT = -1001.0;
     private static final double a = 3.0;
@@ -685,7 +699,7 @@ public final class RiverEngine {
 
     public ColumnPlan plan(int n, int n2) {
         ColumnPlan columnPlan;
-        if (!prepareRiverPlan()) return ColumnPlan.NONE;
+        if (!prepareRiverPlan() || inSanctuary(n, n2)) return ColumnPlan.NONE;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.O.get();
@@ -761,7 +775,7 @@ public final class RiverEngine {
     }
 
     public ColumnPlan altPlan(int n, int n2) {
-        if (!prepareRiverPlan()) return null;
+        if (!prepareRiverPlan() || inSanctuary(n, n2)) return null;
         ColumnPlan columnPlan;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
@@ -820,7 +834,7 @@ public final class RiverEngine {
     /** 轻量计划只省去横向流向修正，主河槽和施工断面与正式计划保持一致。 */
     public ColumnPlan planLean(int n, int n2) {
         ColumnPlan columnPlan;
-        if (!prepareRiverPlan()) return ColumnPlan.NONE;
+        if (!prepareRiverPlan() || inSanctuary(n, n2)) return ColumnPlan.NONE;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.Q.get();
@@ -925,6 +939,7 @@ public final class RiverEngine {
     }
 
     public boolean inAnyChannel(int n, int n2) {
+        if (inSanctuary(n, n2)) return false;
         double d = (double)n + 0.5;
         double d2 = (double)n2 + 0.5;
         double d3 = this.m;
@@ -958,7 +973,8 @@ public final class RiverEngine {
         for(var key:this.i.platesWithin(x,z,this.f.gridSpacing()+12+RiverWaterGeometry.LAKE_LOOKBACK)) {
             var network=plates.peekBase(key);if(network==null)return null;lakes.add(network);
         }
-        return new RiverPreview(rivers,lakes,this.n,this.f.seaLevel(),this.f.streamDepth(),this.f.ditchInset());
+        return new RiverPreview(rivers, lakes, this.n, this.f.seaLevel(), this.f.streamDepth(), this.f.ditchInset(),
+                StreamsPrewarmConfig.current().maxRiverPlanY(), sanctuaries);
     }
 
     public boolean inCorridor(int n, int n2) {
@@ -986,6 +1002,7 @@ public final class RiverEngine {
     }
 
     public long vetoProbeAt(int n, int n2) {
+        if (inSanctuary(n, n2)) return (long) Integer.MIN_VALUE << 32 | Integer.MIN_VALUE & 0xFFFFFFFFL;
         RiverSample riverSample;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0xFFFL);
@@ -1034,6 +1051,7 @@ public final class RiverEngine {
     }
 
     public Lake lakeAt(int n, int n2) {
+        if (inSanctuary(n, n2)) return null;
         Lake lake = rawLakeAt(n, n2);
         return lake != null && lake.level() <= StreamsPrewarmConfig.current().maxRiverPlanY() ? lake : null;
     }
@@ -1052,6 +1070,7 @@ public final class RiverEngine {
     }
 
     public Lake lakeNear(int n, int n2, int n3) {
+        if (inSanctuary(n, n2)) return null;
         double d = (double)n + 0.5;
         double d2 = (double)n2 + 0.5;
         Lake lake = null;

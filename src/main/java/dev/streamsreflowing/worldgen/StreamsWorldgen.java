@@ -373,6 +373,7 @@ public final class StreamsWorldgen {
                     // empty catch block
                 }
             }
+            riverEngine2.setSanctuaries(dev.streamsreflowing.compat.SanctuaryIntegration.read(serverLevel));
             riverEngine2.setStreamsEnabled(Services.PLATFORM.generateStreams());
             a.put(serverLevel, riverEngine2);
             WORLDGEN_ENGINES.attach(randomState, riverEngine2);

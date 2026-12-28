@@ -174,7 +174,7 @@ public final class StreamsCommands {
         boolean inTag = floor.is(StreamsWorldgen.UNDERWATER_VEGETATION_FLOOR);
         boolean waterAbove = above.is(Blocks.WATER);
         boolean submerged = ws != Integer.MIN_VALUE && floorY < ws;
-        boolean streamBlocked = StreamBiomeBlacklist.isBlocked(biome);
+        boolean streamBlocked = StreamBiomeBlacklist.isBlocked(biome, engine.sanctuaries(), x, z);
         boolean floraBlocked = UnderwaterFloraBlacklist.isBlocked(biome);
         StreamsCommands.line(src, "== flora probe @ " + x + ", " + floorY + ", " + z + " ==", ChatFormatting.AQUA);
         StreamsCommands.line(src, "underwaterFlora level = " + floraLevel + " (need >= 2 for streams, 3 for all water) | percent = " + percent, floraLevel >= 2 ? ChatFormatting.GRAY : ChatFormatting.RED);

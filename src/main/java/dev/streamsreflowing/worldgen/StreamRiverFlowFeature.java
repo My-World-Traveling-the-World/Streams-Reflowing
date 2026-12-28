@@ -4,6 +4,7 @@
 package dev.streamsreflowing.worldgen;
 
 import com.mojang.serialization.Codec;
+import dev.streamsreflowing.compat.SanctuaryIntegration;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.platform.Services;
 import dev.streamsreflowing.worldgen.RiverFlowFields;
@@ -33,6 +34,8 @@ extends Feature<NoneFeatureConfiguration> {
             return false;
         }
         WorldGenLevel worldGenLevel = featurePlaceContext.level();
+        var engine = StreamsWorldgen.engineIfPresent(worldGenLevel.getLevel());
+        var areas = engine != null ? engine.sanctuaries() : SanctuaryIntegration.read(worldGenLevel.getLevel());
         RiverFlowField.BiomeClass biomeClass = RiverFlowFields.classifierFor(worldGenLevel.getLevel());
         RiverFlowField.OrientationField orientationField = RiverFlowFields.orientationFor(worldGenLevel.getLevel());
         ChunkPos chunkPos = new ChunkPos(featurePlaceContext.origin());
@@ -47,6 +50,7 @@ extends Feature<NoneFeatureConfiguration> {
                 int n5;
                 int n6 = n + i;
                 int n7 = n2 + j;
+                if (areas.contains(n6, n7)) continue;
                 int n8 = worldGenLevel.getHeight(Heightmap.Types.WORLD_SURFACE_WG, n6, n7) - 1;
                 if (n8 <= (n5 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, n6, n7) - 1)) continue;
                 mutableBlockPos.set(n6, n8, n7);

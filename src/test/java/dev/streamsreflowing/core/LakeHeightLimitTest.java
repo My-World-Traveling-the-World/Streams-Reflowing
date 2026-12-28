@@ -16,6 +16,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 施工的湖面、近岸和区块入口都应遵守与冻结预览相同的高度上限。 */
 class LakeHeightLimitTest {
+    @Test void frozenLakePreviewAndConstructionHonorBothRealCircles() {
+        RiverEngine engine = engineWithLake(-20);
+        try {
+            assertNotNull(engine.lakeAt(0, 0));
+            var before = engine.peekPreview(0, 0);
+            engine.setSanctuaries(new SanctuaryAreas(null, new SanctuaryAreas.Circle(1024, 0, 1024)));
+            assertNull(engine.lakeAt(0, 0));
+            assertNull(engine.lakeNear(0, 0, 2));
+            assertEquals(Integer.MIN_VALUE, (int) (engine.vetoProbeAt(0, 0) >> 32));
+            assertFalse(engine.peekPreview(0, 0).column(0, 0).present());
+            assertTrue(before.column(0, 0).present());
+            engine.setSanctuaries(new SanctuaryAreas(new SanctuaryAreas.Circle(-2600, 0, 2600), null));
+            assertNull(engine.lakeAt(0, 0));
+            engine.setSanctuaries(SanctuaryAreas.EMPTY);
+            assertEquals(-20, engine.lakeSurfaceAt(0, 0));
+        } finally {
+            engine.close();
+        }
+    }
+
     @Test void lakeAboveCeilingIsAbsentFromGenerationAndPreview() {
         int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
         RiverEngine engine = engineWithLake(ceiling + 1);

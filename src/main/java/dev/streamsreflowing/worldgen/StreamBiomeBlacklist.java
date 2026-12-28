@@ -3,6 +3,7 @@
  */
 package dev.streamsreflowing.worldgen;
 
+import dev.streamsreflowing.core.SanctuaryAreas;
 import dev.streamsreflowing.platform.Services;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,7 +27,14 @@ public final class StreamBiomeBlacklist {
     }
 
     public static boolean isBlocked(Holder<Biome> holder) {
-        if (holder.is(NO_STREAMS)) {
+        return isBlocked(holder, SanctuaryAreas.EMPTY, 0, 0);
+    }
+
+    public static boolean isBlocked(Holder<Biome> holder, SanctuaryAreas areas, int x, int z) {
+        if (areas.contains(x, z)) return true;
+        // 圈外列可能与圈内共用一个 4×4 群系格。仅替代有实际边界的那座巨构的内置标签，
+        // 其他群系、另一座未接入的巨构和用户显式配置的全部黑名单仍然生效。
+        if (holder.is(NO_STREAMS) && !hasExactBounds(holder, areas)) {
             return true;
         }
         StreamBiomeBlacklist.a();
@@ -42,6 +50,21 @@ public final class StreamBiomeBlacklist {
         }
         ResourceKey resourceKey = holder.unwrapKey().orElse(null);
         return resourceKey != null && (set.contains(resourceKey.location()) || set2.contains(resourceKey.location().getNamespace()));
+    }
+
+    private static boolean hasExactBounds(Holder<Biome> holder, SanctuaryAreas areas) {
+        var key = holder.unwrapKey().orElse(null);
+        if (key == null) return false;
+        var id = key.location();
+        return switch (id.getPath()) {
+            case "erdtree_sanctuary", "erdtree_sanctuary_core", "erdtree_sanctuary_outer",
+                 "erdtree_sanctuary_transition" -> switch (id.getNamespace()) {
+                case "plaincraft_erdtree_sanctuary" -> areas.tree() != null;
+                case "ac_nailong_1" -> areas.city() != null;
+                default -> false;
+            };
+            default -> false;
+        };
     }
 
     private static void a() {

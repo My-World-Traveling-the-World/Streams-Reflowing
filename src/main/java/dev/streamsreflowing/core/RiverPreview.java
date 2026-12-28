@@ -7,7 +7,12 @@ import dev.streamsreflowing.core.river.RiverSample;
 import dev.streamsreflowing.core.river.Lake;
 
 /** 冻结已发布邻板引用，远景查询不会启动建板或等待future。 */
-public record RiverPreview(List<RiverNetwork> rivers,List<RiverNetwork> lakes,double radius,int seaLevel,double depth,double inset,int maxRiverPlanY) {
+public record RiverPreview(List<RiverNetwork> rivers, List<RiverNetwork> lakes, double radius, int seaLevel,
+                           double depth, double inset, int maxRiverPlanY, SanctuaryAreas sanctuaries) {
+    public RiverPreview(List<RiverNetwork> rivers, List<RiverNetwork> lakes, double radius, int seaLevel,
+                        double depth, double inset, int maxRiverPlanY) {
+        this(rivers, lakes, radius, seaLevel, depth, inset, maxRiverPlanY, SanctuaryAreas.EMPTY);
+    }
     /** 一次区块预览只读取一次高度上限，避免热更新把同一区块切成两套规则。 */
     public RiverPreview(List<RiverNetwork> rivers, List<RiverNetwork> lakes, double radius, int seaLevel,
                         double depth, double inset) {
@@ -17,6 +22,7 @@ public record RiverPreview(List<RiverNetwork> rivers,List<RiverNetwork> lakes,do
     public RiverPreview {rivers=List.copyOf(rivers);lakes=List.copyOf(lakes);}
     public record Column(boolean present,int bed,int water) {}
     public Column column(int x,int z) {
+        if (sanctuaries.contains(x, z)) return EMPTY;
         RiverSample best=null;
         for(var network:rivers) {
             // 最近的窄河可能不覆盖本列；与施工相同，先选真正覆盖的河道。

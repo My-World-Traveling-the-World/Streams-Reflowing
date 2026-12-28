@@ -86,11 +86,12 @@ extends Feature<NoneFeatureConfiguration> {
         if (!Services.PLATFORM.generateRivers()) {
             return false;
         }
-        WorldGenLevel worldGenLevel = featurePlaceContext.level();
         ChunkPos chunkPos = new ChunkPos(featurePlaceContext.origin());
         int n = chunkPos.getMinBlockX();
         int n4 = chunkPos.getMinBlockZ();
-        RiverEngine riverEngine = StreamsWorldgen.engine(worldGenLevel);
+        RiverEngine riverEngine = StreamsWorldgen.engine(featurePlaceContext.level());
+        WorldGenLevel worldGenLevel = BankVegetationRegion.protect(
+                featurePlaceContext.level(), riverEngine.sanctuaries(), n, n4);
         RandomSource randomSource = featurePlaceContext.random();
         ChunkGenerator chunkGenerator = featurePlaceContext.chunkGenerator();
         int n5 = Mth.clamp(Services.PLATFORM.floraRadius(), 1, 16);
@@ -101,7 +102,7 @@ extends Feature<NoneFeatureConfiguration> {
         int n7 = Services.PLATFORM.underwaterFloraPercent();
         if (n6 > 0 && n7 > 0) {
             if (n6 >= 3) {
-                bl |= this.a(worldGenLevel, randomSource, n, n4, n7);
+                bl |= plantAllWater(worldGenLevel, riverEngine, randomSource, n, n4, n7);
             } else {
                 bl |= this.a(worldGenLevel, riverEngine, randomSource, n, n4, n7);
                 if (n6 >= 2) {
@@ -114,7 +115,14 @@ extends Feature<NoneFeatureConfiguration> {
         if (n8 <= 0 && n9 <= 0) {
             return bl;
         }
-        bl = n9 > 0 ? (bl |= this.a(worldGenLevel, n, n4, n5, mutableBlockPos, (int n2, int n3, double d) -> this.a(worldGenLevel, chunkGenerator, randomSource, mutableBlockPos, n2, n3, d, n9))) : (bl |= this.a(worldGenLevel, riverEngine, n, n4, n5, (int n2, int n3, double d) -> this.a(worldGenLevel, chunkGenerator, randomSource, mutableBlockPos, n2, n3, d, n8)));
+        int density = n9 > 0 ? n9 : n8;
+        ColumnAction plant = (x, z, distance) ->
+                this.a(worldGenLevel, chunkGenerator, randomSource, mutableBlockPos, x, z, distance, density);
+        if (n9 > 0) {
+            bl |= visitAllBanks(worldGenLevel, riverEngine, n, n4, n5, mutableBlockPos, plant);
+        } else {
+            bl |= this.a(worldGenLevel, riverEngine, n, n4, n5, plant);
+        }
         return bl;
     }
 
@@ -132,14 +140,18 @@ extends Feature<NoneFeatureConfiguration> {
                 if (columnPlan == null) {
                     columnPlan = riverEngine.plan(n4, n5);
                 }
-                if (columnPlan == ColumnPlan.NONE || columnPlan.inChannel() || StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(n4 >> 2, columnPlan.waterSurfaceY() >> 2, n5 >> 2)) || (d = columnPlan.distance() - columnPlan.width()) > (double)n3) continue;
+                if (columnPlan == ColumnPlan.NONE || columnPlan.inChannel()) continue;
+                if (StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(
+                        n4 >> 2, columnPlan.waterSurfaceY() >> 2, n5 >> 2), riverEngine.sanctuaries(), n4, n5)) continue;
+                if ((d = columnPlan.distance() - columnPlan.width()) > (double)n3) continue;
                 bl |= columnAction.apply(n4, n5, Mth.clamp(d / (double)n3, 0.0, 1.0));
             }
         }
         return bl;
     }
 
-    private boolean a(WorldGenLevel worldGenLevel, int n, int n2, int n3, BlockPos.MutableBlockPos mutableBlockPos, ColumnAction columnAction) {
+    private boolean visitAllBanks(WorldGenLevel worldGenLevel, RiverEngine engine, int n, int n2, int n3,
+                                  BlockPos.MutableBlockPos mutableBlockPos, ColumnAction columnAction) {
         int n4;
         int n5;
         int n6;
@@ -165,6 +177,7 @@ extends Feature<NoneFeatureConfiguration> {
         for (n5 = 0; n5 < 16; ++n5) {
             for (n4 = 0; n4 < 16; ++n4) {
                 if (blArray[(n5 + n3) * n7 + (n4 + n3)]) continue;
+                if (engine.inSanctuary(n + n5, n2 + n4)) continue;
                 double d2 = Double.MAX_VALUE;
                 for (int i = -n3; i <= n3; ++i) {
                     for (int j = -n3; j <= n3; ++j) {
@@ -219,7 +232,7 @@ extends Feature<NoneFeatureConfiguration> {
         if (Services.PLATFORM.allWaterBanks() <= 0) {
             return this.a(worldGenLevel, riverEngine, n3, n4, n5, columnAction);
         }
-        return this.a(worldGenLevel, n3, n4, n5, mutableBlockPos, columnAction);
+        return visitAllBanks(worldGenLevel, riverEngine, n3, n4, n5, mutableBlockPos, columnAction);
     }
 
     private boolean a(WorldGenLevel worldGenLevel, ChunkGenerator chunkGenerator, RandomSource randomSource, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, List<ResolvedBankFeature> list) {
@@ -475,20 +488,25 @@ extends Feature<NoneFeatureConfiguration> {
                 if (columnPlan == null) {
                     columnPlan = riverEngine.plan(n5, n6);
                 }
-                if (columnPlan == ColumnPlan.NONE || !columnPlan.inChannel() || StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(n5 >> 2, columnPlan.waterSurfaceY() >> 2, n6 >> 2)) || (n4 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR, n5, n6) - 1) >= columnPlan.waterSurfaceY()) continue;
+                if (columnPlan == ColumnPlan.NONE || !columnPlan.inChannel()) continue;
+                if (StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(
+                        n5 >> 2, columnPlan.waterSurfaceY() >> 2, n6 >> 2), riverEngine.sanctuaries(), n5, n6)) continue;
+                if ((n4 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR, n5, n6) - 1) >= columnPlan.waterSurfaceY()) continue;
                 bl |= this.a(worldGenLevel, randomSource, mutableBlockPos, n5, n4, n6, n3);
             }
         }
         return bl;
     }
 
-    private boolean a(WorldGenLevel worldGenLevel, RandomSource randomSource, int n, int n2, int n3) {
+    private boolean plantAllWater(WorldGenLevel worldGenLevel, RiverEngine engine, RandomSource randomSource,
+                                  int n, int n2, int n3) {
         BlockPos.MutableBlockPos mutableBlockPos = new BlockPos.MutableBlockPos();
         boolean bl = false;
         for (int i = 0; i < 16; ++i) {
             for (int j = 0; j < 16; ++j) {
                 int n4 = n + i;
                 int n5 = n2 + j;
+                if (engine.inSanctuary(n4, n5)) continue;
                 int n6 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR, n4, n5);
                 mutableBlockPos.set(n4, n6, n5);
                 if (!worldGenLevel.getBlockState(mutableBlockPos).is(Blocks.WATER)) continue;

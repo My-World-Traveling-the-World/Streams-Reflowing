@@ -6,6 +6,7 @@ package dev.streamsreflowing.worldgen;
 import com.mojang.serialization.Codec;
 import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.SanctuaryAreas;
 import dev.streamsreflowing.core.compose.ColumnPlan;
 import dev.streamsreflowing.core.river.Lake;
 import dev.streamsreflowing.platform.Services;
@@ -142,6 +143,7 @@ extends Feature<NoneFeatureConfiguration> {
                 ColumnPlan columnPlan;
                 int n10 = n2 + n;
                 int n11 = n3 + i;
+                if (riverEngine.inSanctuary(n10, n11)) continue;
                 ColumnPlan columnPlan2 = columnPlan = columnPlanArray != null ? columnPlanArray[n * 16 + i] : null;
                 if (columnPlan == null) {
                     columnPlan = riverEngine.planLean(n10, n11);
@@ -210,6 +212,7 @@ extends Feature<NoneFeatureConfiguration> {
                 int n10;
                 int n11 = n + i;
                 int n12 = n2 + j;
+                if (riverEngine.inSanctuary(n11, n12)) continue;
                 int n13 = worldGenLevel.getHeight(Heightmap.Types.MOTION_BLOCKING, n11, n12) - 1;
                 if (n13 <= (n10 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR, n11, n12) - 1)) continue;
                 ColumnPlan columnPlan2 = columnPlan = columnPlanArray != null && i >= 0 && i < 16 && j >= 0 && j < 16 ? columnPlanArray[i * 16 + j] : riverEngine.planLean(n11, n12);
@@ -224,19 +227,21 @@ extends Feature<NoneFeatureConfiguration> {
                     break;
                 }
                 if (n14 != Integer.MIN_VALUE) {
-                    List<BlockPos> list = StreamSnowCleanupFeature.a(worldGenLevel, n11, n14, n12);
+                    List<BlockPos> list = removableLogs(worldGenLevel, riverEngine.sanctuaries(), n11, n14, n12);
                     if (list == null) continue;
                     for (BlockPos blockPos : list) {
                         worldGenLevel.setBlock(blockPos, blockPos.getY() <= n9 ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState(), 2);
                     }
-                    StreamSnowCleanupFeature.a(worldGenLevel, n11, n14 + 4, n12, n4, n5, n6, n7, columnPlanArray, n9);
+                    clearLooseLeaves(worldGenLevel, riverEngine.sanctuaries(), n11, n14 + 4, n12,
+                            n4, n5, n6, n7, columnPlanArray, n9);
                     bl = true;
                     continue;
                 }
                 if (n3 >= 4) continue;
                 for (n8 = n9 + 1; n8 <= n9 + 12; ++n8) {
                     if (!worldGenLevel.getBlockState(mutableBlockPos.set(n11, n8, n12)).is(BlockTags.LEAVES)) continue;
-                    if (StreamSnowCleanupFeature.a(worldGenLevel, n11, n8, n12, n4, n5, n6, n7, columnPlanArray, n9)) {
+                    if (clearLooseLeaves(worldGenLevel, riverEngine.sanctuaries(), n11, n8, n12,
+                            n4, n5, n6, n7, columnPlanArray, n9)) {
                         bl = true;
                     }
                     ++n3;
@@ -247,7 +252,7 @@ extends Feature<NoneFeatureConfiguration> {
         return bl;
     }
 
-    private static List<BlockPos> a(WorldGenLevel worldGenLevel, int n, int n2, int n3) {
+    private static List<BlockPos> removableLogs(WorldGenLevel worldGenLevel, SanctuaryAreas areas, int n, int n2, int n3) {
         ArrayDeque<BlockPos> arrayDeque = new ArrayDeque<BlockPos>();
         HashSet<BlockPos> hashSet = new HashSet<BlockPos>();
         ArrayList<BlockPos> arrayList = new ArrayList<BlockPos>();
@@ -257,6 +262,8 @@ extends Feature<NoneFeatureConfiguration> {
         while (!arrayDeque.isEmpty()) {
             BlockPos blockPos2 = (BlockPos)arrayDeque.poll();
             if (!worldGenLevel.getBlockState(blockPos2).is(BlockTags.LOGS)) continue;
+            // 一棵树的树干触及巨构时保留整株，不能从圈外拆掉它的支撑。
+            if (areas.contains(blockPos2.getX(), blockPos2.getZ())) return null;
             arrayList.add(blockPos2);
             if (arrayList.size() > 48) {
                 return null;
@@ -291,7 +298,8 @@ extends Feature<NoneFeatureConfiguration> {
         return columnPlanArray[n5 * 16 + n6];
     }
 
-    private static boolean a(WorldGenLevel worldGenLevel, int n, int n2, int n3, int n4, int n5, int n6, int n7, ColumnPlan[] columnPlanArray, int waterY) {
+    private static boolean clearLooseLeaves(WorldGenLevel worldGenLevel, SanctuaryAreas areas,
+            int n, int n2, int n3, int n4, int n5, int n6, int n7, ColumnPlan[] columnPlanArray, int waterY) {
         int n8;
         int n9;
         int n10;
@@ -377,6 +385,7 @@ extends Feature<NoneFeatureConfiguration> {
             n9 = BlockPos.getY(l);
             n8 = BlockPos.getZ(l);
             if (n10 < n14 || n10 > n15 || n9 < n18 || n9 > n19 || n8 < n16 || n8 > n17 || n10 < n21 + n20 || n10 > n22 - n20 || n8 < n23 + n20 || n8 > n24 - n20 || n10 < n4 || n10 > n5 || n8 < n6 || n8 > n7) continue;
+            if (areas.contains(n10, n8)) continue;
             mutableBlockPos.set(n10, BlockPos.getY(l), n8);
             BlockState blockState = worldGenLevel.getBlockState(mutableBlockPos);
             if (blockState.hasProperty(LeavesBlock.PERSISTENT) && blockState.getValue(LeavesBlock.PERSISTENT).booleanValue()) continue;
@@ -419,8 +428,17 @@ extends Feature<NoneFeatureConfiguration> {
         Holder[] holderArray = new Holder[16];
         int[] nArray = new int[16];
         int[] nArray2 = new int[16];
+        // 每格 4×4 列共享一个群系。直接涂色与向邻格扩散都必须跳过相交的整格。
+        SanctuaryAreas areas = riverEngine.sanctuaries();
+        int protectedCells = 0;
         for (n10 = 0; n10 < 4; ++n10) {
             for (n9 = 0; n9 < 4; ++n9) {
+                int cellX = n + n10 * 4;
+                int cellZ = n2 + n9 * 4;
+                if (areas.intersects(cellX, cellZ, cellX + 3, cellZ + 3)) {
+                    protectedCells |= 1 << (n10 * 4 + n9);
+                    continue;
+                }
                 int n11;
                 int n12;
                 int n13;
@@ -500,6 +518,7 @@ extends Feature<NoneFeatureConfiguration> {
         }
         for (n10 = 0; n10 < 4; ++n10) {
             for (n9 = 0; n9 < 4; ++n9) {
+                if ((protectedCells & (1 << (n10 * 4 + n9))) != 0) continue;
                 Holder holder7 = holderArray[n10 * 4 + n9];
                 if (holder7 != null) {
                     n8 = nArray[n10 * 4 + n9];

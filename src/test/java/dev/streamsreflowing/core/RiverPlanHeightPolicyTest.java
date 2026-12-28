@@ -20,6 +20,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 正式计划、洞穴和结构保护共同使用可施工河道，热改不能永久缓存空计划。 */
 class RiverPlanHeightPolicyTest {
+    @Test void actualCityEdgeOverridesAWarmChannelAndLeavesTheNextColumnAvailable() {
+        var engine = coldRiver(() -> {});
+        try {
+            assertTrue(engine.plan(0, 0).inChannel());
+            var tree = new SanctuaryAreas.Circle(2602, 0, 2600);
+            var city = new SanctuaryAreas.Circle(-1024, 0, 1024);
+            engine.setSanctuaries(new SanctuaryAreas(tree, city));
+            for (int x : new int[]{0, 2}) {
+                assertSame(ColumnPlan.NONE, engine.plan(x, 0));
+                assertSame(ColumnPlan.NONE, engine.planLean(x, 0));
+                assertNull(engine.altPlan(x, 0));
+                assertFalse(engine.inAnyChannel(x, 0));
+                assertEquals(Integer.MIN_VALUE, (int) engine.vetoProbeAt(x, 0));
+                assertFalse(engine.peekPreview(0, 0).column(x, 0).present());
+            }
+            assertTrue(engine.plan(1, 0).inChannel());
+            assertTrue(engine.peekPreview(0, 0).column(1, 0).present());
+            engine.setSanctuaries(new SanctuaryAreas(null, city));
+            assertTrue(engine.plan(2, 0).inChannel());
+            assertFalse(engine.inSanctuary(0, 1));
+            assertTrue(engine.inSanctuary(-1024, -1024));
+            assertFalse(engine.inSanctuary(-1024, -1025));
+        } finally {
+            engine.close();
+        }
+    }
+
     @Test void allThreeColdQueriesSkipPlateAccessOnlyBelowTheMinimumWaterLevel() throws Exception {
         Field current = currentConfig();
         var previous = StreamsPrewarmConfig.current();

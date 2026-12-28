@@ -487,7 +487,9 @@ extends Feature<NoneFeatureConfiguration> {
                 n8 = n17 + i;
                 n7 = nArray[n10 * 16 + i];
                 mutableBlockPos.set(n49, n7, n8);
-                if (StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(n49 >> 2, n7 >> 2, n8 >> 2))) continue;
+                if (riverEngine.inSanctuary(n49, n8)) continue;
+                if (StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(n49 >> 2, n7 >> 2, n8 >> 2),
+                        riverEngine.sanctuaries(), n49, n8)) continue;
                 n6 = 0;
                 n5 = nArray6[n10 * 16 + i];
                 if (n5 != Integer.MIN_VALUE) {
@@ -532,7 +534,7 @@ extends Feature<NoneFeatureConfiguration> {
                         mutableBlockPos.set(n49, n3, n8);
                         RiverCarverFeature.a(worldGenLevel, (BlockPos)mutableBlockPos, blockState);
                     }
-                    RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n49, n5, n8, blockState);
+                    replaceAdjacentSnow(worldGenLevel, riverEngine, mutableBlockPos, n49, n5, n8, blockState);
                     RiverCarverFeature.c(worldGenLevel, mutableBlockPos, n49, n8, Math.max(n7 + 1, n5 + 1), n19);
                     bl2 = true;
                     columnPlanArray[n10 * 16 + i] = columnPlan6;
@@ -584,7 +586,7 @@ extends Feature<NoneFeatureConfiguration> {
                                 mutableBlockPos.set(n49, j, n8);
                                 RiverCarverFeature.a(worldGenLevel, (BlockPos)mutableBlockPos, blockState);
                             }
-                            RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n49, n56, n8, blockState);
+                            replaceAdjacentSnow(worldGenLevel, riverEngine, mutableBlockPos, n49, n56, n8, blockState);
                             RiverCarverFeature.c(worldGenLevel, mutableBlockPos, n49, n8, Math.max(n7 + 1, n56 + 1), n19);
                             bl2 = true;
                             if (!riverEngine.plan(n49, n8).inCorridor()) {
@@ -801,7 +803,7 @@ extends Feature<NoneFeatureConfiguration> {
                     }
                     RiverCarverFeature.c(worldGenLevel, mutableBlockPos, n49, n8, n7 + 1, n19);
                     if (n46 < n7) {
-                        RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n49, n8, n46 + 1, n7 + 1, n20);
+                        scheduleAdjacentWater(worldGenLevel, riverEngine, mutableBlockPos, n49, n8, n46 + 1, n7 + 1, n20);
                     }
                     bl2 = true;
                     continue;
@@ -1033,11 +1035,12 @@ extends Feature<NoneFeatureConfiguration> {
                 if (RiverCarverFeature.c(worldGenLevel, mutableBlockPos, n49, n8, n7 + 1, n19)) {
                     bl2 = true;
                 }
-                if (n87 < n7 && RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n49, n8, n16, n17, n87 + 1, n7)) {
+                if (n87 < n7 && clearUnsupportedNeighbors(worldGenLevel, riverEngine, mutableBlockPos,
+                        n49, n8, n16, n17, n87 + 1, n7)) {
                     bl2 = true;
                 }
                 if (n87 < n7) {
-                    RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n49, n8, n87 + 1, n7 + 1, n20);
+                    scheduleAdjacentWater(worldGenLevel, riverEngine, mutableBlockPos, n49, n8, n87 + 1, n7 + 1, n20);
                 }
                 if (n2 == 0 || n87 < n18 || n87 >= n19 || !(blockState10 = worldGenLevel.getBlockState(blockPos = new BlockPos(n49, n87, n8))).is(Blocks.DIRT) && !blockState10.is(Blocks.COARSE_DIRT) && !blockState10.is(Blocks.GRASS_BLOCK)) continue;
                 worldGenLevel.setBlock(blockPos, blockState3, 2);
@@ -1478,6 +1481,7 @@ extends Feature<NoneFeatureConfiguration> {
                     if (n14 < 19 && blArray2[n17 + 1]) {
                         n38 = Math.min(n38, nArray3[n17 + 1] + 1);
                     }
+                    if (riverEngine.inSanctuary(n13, n12)) continue;
                     if (nArray3[n17] >= (n38 = Math.min(n38, nArray4[n17])) || RiverCarverFeature.a(worldGenLevel, mutableBlockPos2, n13, n12, nArray3[n17] + 1, n38)) continue;
                     n7 = nArray3[n17];
                     int n39 = nArray4[n17];
@@ -1588,6 +1592,7 @@ extends Feature<NoneFeatureConfiguration> {
                     if (nArray3[n15] >= (n12 = Math.min(n12, nArray4[n15]))) continue;
                     n11 = n + n17;
                     n10 = n2 + n16;
+                    if (riverEngine.inSanctuary(n11, n10)) continue;
                     if (RiverCarverFeature.a(worldGenLevel, mutableBlockPos2, n11, n10, nArray3[n15] + 1, n12)) {
                         blArray[n15] = true;
                         continue;
@@ -1686,6 +1691,7 @@ extends Feature<NoneFeatureConfiguration> {
                 if (n12 == Integer.MIN_VALUE || n12 >= nArray7[n14]) continue;
                 n47 = n + n16;
                 n5 = n2 + n15;
+                if (riverEngine.inSanctuary(n47, n5)) continue;
                 if (RiverCarverFeature.a(worldGenLevel, mutableBlockPos2, n47, n5, n12 + 1, nArray7[n14] + 2)) {
                     blArray[n14] = true;
                     continue;
@@ -1790,6 +1796,7 @@ extends Feature<NoneFeatureConfiguration> {
                 if (n54 == 0) continue;
                 int n64 = n + n6;
                 int n65 = n2 + n55;
+                if (riverEngine.inSanctuary(n64, n65)) continue;
                 for (int j = n62 = nArray3[n56]; j > nArray4[n56]; --j) {
                     mutableBlockPos2.set(n64, j, n65);
                     BlockState blockState11 = worldGenLevel.getBlockState(mutableBlockPos2);
@@ -1923,6 +1930,7 @@ extends Feature<NoneFeatureConfiguration> {
                 int n5;
                 int n6 = n + i;
                 int n7 = n2 + j;
+                if (riverEngine.inSanctuary(n6, n7)) continue;
                 int n8 = i * 16 + j;
                 int n9 = nArray[n8];
                 ColumnPlan columnPlan = columnPlanArray[n8];
@@ -2113,6 +2121,7 @@ extends Feature<NoneFeatureConfiguration> {
                 if (n4 == Integer.MIN_VALUE) continue;
                 n14 = n + n6;
                 n13 = n2 + n5;
+                if (riverEngine.inSanctuary(n14, n13)) continue;
                 n12 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, n14, n13) - 1;
                 RiverCarverFeature.a(worldGenLevel, mutableBlockPos, n14, n13, n12, RiverCarverFeature.a(n14, n13, worldGenLevel, n12, n7), RiverCarverFeature.a(n14, n13, worldGenLevel, n12), n4, false, list, list2, hashMap, hashMap2, n7, n8, "water");
             }
@@ -2251,7 +2260,9 @@ extends Feature<NoneFeatureConfiguration> {
             }
         }
         BlockState blockState = Blocks.AIR.defaultBlockState();
+        RiverEngine engine = StreamsWorldgen.engine(worldGenLevel);
         for (long[] lArray : arrayList) {
+            if (engine.inSanctuary((int) lArray[0], (int) lArray[2])) continue;
             worldGenLevel.setBlock(mutableBlockPos.set((int)lArray[0], (int)lArray[1], (int)lArray[2]), blockState, 2);
         }
     }
@@ -2306,12 +2317,14 @@ extends Feature<NoneFeatureConfiguration> {
         }
     }
 
-    private static boolean a(WorldGenLevel worldGenLevel, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, int n4, int n5, int n6) {
+    private static boolean clearUnsupportedNeighbors(WorldGenLevel worldGenLevel, RiverEngine engine,
+            BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, int n4, int n5, int n6) {
         boolean bl = false;
         for (int[] nArray : ah) {
             int n7 = n + nArray[0];
             int n8 = n2 + nArray[1];
             if (n7 < n3 || n7 > n3 + 15 || n8 < n4 || n8 > n4 + 15) continue;
+            if (engine.inSanctuary(n7, n8)) continue;
             for (int i = n6; i >= n5; --i) {
                 mutableBlockPos.set(n7, i, n8);
                 BlockState blockState = worldGenLevel.getBlockState(mutableBlockPos);
@@ -2426,11 +2439,13 @@ extends Feature<NoneFeatureConfiguration> {
         return false;
     }
 
-    private static void a(WorldGenLevel worldGenLevel, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, int n4, int n5) {
+    private static void scheduleAdjacentWater(WorldGenLevel worldGenLevel, RiverEngine engine,
+            BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, int n4, int n5) {
         int n6 = Math.max(n3, n5 + 1);
         for (int[] nArray : V) {
             int n7 = n + nArray[0];
             int n8 = n2 + nArray[1];
+            if (engine.inSanctuary(n7, n8)) continue;
             for (int i = n6; i <= n4; ++i) {
                 mutableBlockPos.set(n7, i, n8);
                 if (!worldGenLevel.getBlockState(mutableBlockPos).getFluidState().is(FluidTags.WATER)) continue;
@@ -3082,12 +3097,14 @@ extends Feature<NoneFeatureConfiguration> {
         return (double)(l >>> 11) * (double)1.110223E-16f;
     }
 
-    private static void a(WorldGenLevel worldGenLevel, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, BlockState blockState) {
+    private static void replaceAdjacentSnow(WorldGenLevel worldGenLevel, RiverEngine engine,
+            BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, BlockState blockState) {
         for (int i = 0; i < 4; ++i) {
             int n4;
             int n5 = n + (i == 0 ? 1 : (i == 1 ? -1 : 0));
             BlockState blockState2 = worldGenLevel.getBlockState(mutableBlockPos.set(n5, n2, n4 = n3 + (i == 2 ? 1 : (i == 3 ? -1 : 0))));
             if (!blockState2.is(Blocks.SNOW) || blockState2.isCollisionShapeFullBlock(worldGenLevel, mutableBlockPos)) continue;
+            if (engine.inSanctuary(n5, n4)) continue;
             worldGenLevel.setBlock(mutableBlockPos, blockState, 2);
         }
     }
@@ -3167,10 +3184,12 @@ extends Feature<NoneFeatureConfiguration> {
             return;
         }
         iterator = arrayList.iterator();
+        RiverEngine engine = StreamsWorldgen.engine(worldGenLevel);
         block3: while (iterator.hasNext()) {
             n9 = (Integer)iterator.next();
             n8 = n3 + (n9 >> 4);
             n7 = n4 + (n9 & 0xF);
+            if (engine.inSanctuary(n8, n7)) continue;
             for (n6 = n2; n6 > n5; --n6) {
                 mutableBlockPos.set(n8, n6, n7);
                 BlockState blockState2 = worldGenLevel.getBlockState(mutableBlockPos);
