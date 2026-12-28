@@ -27,15 +27,39 @@ class GradeSamplerCalibrationTest {
         });
         assertEquals(GradeSamplerCalibration.Reason.NO_SPEEDUP, first.reason());
         assertTrue(first.canRetryAquifer());
-        var second = calibration.judge((x, z) -> {
+        var second = calibration.judgeRetry((x, z) -> {
             clock.addAndGet(20);
             return 70;
-        });
+        }, first);
         assertTrue(second.accepted());
+        assertEquals(450, second.land());
         assertEquals(5.0, second.speedup());
         assertEquals(450, referenceCalls.get());
         assertEquals(450, classifications.get());
         assertEquals(first.referenceNanos(), second.referenceNanos());
+    }
+
+    @Test void slowRetryStopsAfterTimingButFastRetryMustValidateBothGrids() {
+        var clock = new AtomicLong();
+        var calibration = new GradeSamplerCalibration((x, z) -> {
+            clock.addAndGet(100);
+            return 70;
+        }, null, clock::get);
+        TerrainSampler slow = (x, z) -> {
+            clock.addAndGet(105);
+            return 70;
+        };
+        var first = calibration.judge(slow);
+        var retry = calibration.judgeRetry(slow, first);
+        assertEquals(GradeSamplerCalibration.Reason.NO_SPEEDUP, retry.reason());
+        assertEquals(225, retry.land());
+        assertEquals(first.referenceNanos(), retry.referenceNanos());
+        var inaccurate = calibration.judgeRetry((x, z) -> {
+            clock.addAndGet(20);
+            return x == 211 ? 120 : 70;
+        }, first);
+        assertEquals(GradeSamplerCalibration.Reason.INACCURATE, inaccurate.reason());
+        assertEquals(450, inaccurate.land());
     }
 
     @Test void tooFewLandColumnsCannotBeFixedByAquiferMode() {

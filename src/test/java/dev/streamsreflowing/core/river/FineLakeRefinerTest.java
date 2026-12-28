@@ -258,6 +258,26 @@ class FineLakeRefinerTest {
                 before.stats().computations(), after.stats().computations());
     }
 
+    @Test void wideFrontProvesAnOppositeOutletWithoutFloodingEveryIntermediateRing() {
+        var window = new FineLakeRefiner.Window(64, 64, 41, 41, DOMAIN, 0);
+        var visited = new boolean[41 * 41];
+        var front = new ArrayList<Integer>();
+        for (int row = 11; row < 30; row++) front.add(row * 41 + 12);
+        front.add(20 * 41 + 28);
+        for (int cell : front) visited[cell] = true;
+        // 西侧连续十九条探线均被细脊挡住。东口距边界十二步，须逐列确认完整 36 格。
+        for (boolean ridge : List.of(false, true)) {
+            var samples = new SingleLevelSamples((x, z) -> z == 124 && x >= 148 && !(ridge && x == 183) ? 42 : 70);
+            for (int wave = 0; wave < 8; wave++) {
+                assertFalse(samples.leaks(front, 40, visited, window, 60));
+            }
+            assertEquals(!ridge, samples.leaks(front, 40, visited, window, 60));
+            var counts = new LakeLevelTrials.Counts();
+            samples.report(counts);
+            assertTrue(counts.groundRequests <= 41, "西岸最多五个干目标，东岸最多三十六列");
+        }
+    }
+
     @Test void narrowOutletNeedsAllThreeColumnsBeforeEarlyExit() {
         // 单格宽的低地只有四个前沿目标。中间一格有脊时必须退回常规洪泛。
         var window = new FineLakeRefiner.Window(64, 64, 17, 17, DOMAIN, 0);

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.LongAdder;
 final class SingleLevelSamples implements TerrainSampler {
     private static final int MAX_LINES = 12;
     private static final int MAX_STEPS = 8;
+    private static final int WIDE_FRONT = 32;
     private static final int MAX_BLOCKED = 256;
     private final TerrainSampler terrain;
     private final LongAdder requests = new LongAdder();
@@ -57,10 +58,11 @@ final class SingleLevelSamples implements TerrainSampler {
     boolean leaks(List<Integer> frontier, int targets, boolean[] visited, FineLakeRefiner.Window window, int level) {
         waves++;
         peakTargets = Math.max(peakTargets, targets);
-        // 湖岸可能绕过一段山脊才接近真正的出口。短洪泛只试一次，长洪泛隔一段再从新岸线取证。
+        // 大片水面每推进一圈就要重算几十到几百条边。把同样的探测额度换成更长的出界路径。
         if (waves < nextProbe || probeRounds >= 3 || targets < 4) return false;
-        // 小湖和狭窄出口按实际宽度分配试探线。每圈四个目标最多派出一条。
-        int limit = Math.min(MAX_LINES, targets / 4);
+        boolean wide = waves > MAX_STEPS && targets >= WIDE_FRONT;
+        int steps = wide ? MAX_STEPS * 2 : MAX_STEPS;
+        int limit = Math.min(MAX_LINES * MAX_STEPS / steps, targets / 4);
         int left = window.width(), right = -1, top = window.height(), bottom = -1;
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
@@ -69,50 +71,78 @@ final class SingleLevelSamples implements TerrainSampler {
             top = Math.min(top, row);
             bottom = Math.max(bottom, row);
         }
-        // 从最外排垂直向外直走。第一步已访问的方向必定立即折返，给下一条岸线留出名额。
-        var paths = new ArrayList<Path>(MAX_LINES);
+        // 每个方向先选一条，避免同一侧连续的高岸占掉全部额度。单线仍按原岸序。
+        var probes = new Probes(limit, steps, window);
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
-            if (col == left && !visited[cell - 1]) add(paths, limit, window, col, row, -1, 0);
-            if (col == right && !visited[cell + 1]) add(paths, limit, window, col, row, 1, 0);
-            if (row == top && !visited[cell - window.width()]) add(paths, limit, window, col, row, 0, -1);
-            if (row == bottom && !visited[cell + window.width()]) add(paths, limit, window, col, row, 0, 1);
-            if (paths.size() == limit) break;
+            if (col == left && !visited[cell - 1]) probes.offer(col, row, -1, 0);
+            if (col == right && !visited[cell + 1]) probes.offer(col, row, 1, 0);
+            if (row == top && !visited[cell - window.width()]) probes.offer(col, row, 0, -1);
+            if (row == bottom && !visited[cell + window.width()]) probes.offer(col, row, 0, 1);
+            if (probes.full()) break;
         }
+        var paths = probes.paths;
         if (paths.isEmpty()) return false;
         probeRounds++;
-        nextProbe = waves + 3 * MAX_STEPS;
+        nextProbe = waves + (wide ? MAX_STEPS : 3 * MAX_STEPS);
         LowResGrid.parallelForUneven(paths.size(), i -> paths.get(i).follow(visited, window, level), waves > MAX_STEPS);
         if (escaped) return true;
         // 工作线程各写自己的短路径，整批结束后归并，每轮至多另留 288 列。
-        if (known == null) known = new ColumnCache(3 * MAX_STEPS * paths.size() * 2);
+        if (known == null) known = new ColumnCache(3 * steps * paths.size() * 2);
         for (Path path : paths) {
             for (int i = 0; i < path.size; i++) known.put(path.keys[i], path.heights[i]);
         }
         return false;
     }
 
-    private void add(List<Path> paths, int limit, FineLakeRefiner.Window window, int col, int row, int dx, int dz) {
-        if (paths.size() < limit && window.atBorder(col + MAX_STEPS * dx, row + MAX_STEPS * dz)) {
-            paths.add(new Path(col, row, dx, dz));
+    private final class Probes {
+        final List<Path> paths = new ArrayList<>(MAX_LINES);
+        private final int limit, steps;
+        private final FineLakeRefiner.Window window;
+        private int unique;
+
+        Probes(int limit, int steps, FineLakeRefiner.Window window) {
+            this.limit = limit;
+            this.steps = steps;
+            this.window = window;
+        }
+
+        boolean full() {
+            return paths.size() == limit && unique == Math.min(limit, 4);
+        }
+
+        void offer(int col, int row, int dx, int dz) {
+            if (full() || !window.atBorder(col + steps * dx, row + steps * dz)) return;
+            for (int i = 0; i < unique; i++) {
+                Path path = paths.get(i);
+                if (path.dx == dx && path.dz == dz) {
+                    if (paths.size() < limit) paths.add(new Path(col, row, dx, dz, steps));
+                    return;
+                }
+            }
+            if (paths.size() == limit) paths.removeLast();
+            paths.add(unique++, new Path(col, row, dx, dz, steps));
         }
     }
 
     private final class Path {
-        private final int col, row, dx, dz;
-        private final long[] keys = new long[3 * MAX_STEPS];
-        private final double[] heights = new double[3 * MAX_STEPS];
+        private final int col, row, dx, dz, steps;
+        private final long[] keys;
+        private final double[] heights;
         private int size;
 
-        Path(int col, int row, int dx, int dz) {
+        Path(int col, int row, int dx, int dz, int steps) {
             this.col = col;
             this.row = row;
             this.dx = dx;
             this.dz = dz;
+            this.steps = steps;
+            this.keys = new long[3 * steps];
+            this.heights = new double[3 * steps];
         }
 
         void follow(boolean[] visited, FineLakeRefiner.Window window, int level) {
-            for (int step = 1; step <= MAX_STEPS; step++) {
+            for (int step = 1; step <= steps; step++) {
                 int nextCol = col + step * dx, nextRow = row + step * dz;
                 if (visited[nextRow * window.width() + nextCol]) return;
                 int x = window.minX() + 3 * nextCol, z = window.minZ() + 3 * nextRow;

@@ -162,7 +162,7 @@ final class StreamFormSampling {
         reportVerdict(verdict, false);
         if (!verdict.accepted() && verdict.canRetryAquifer() && form != null) {
             form.setAquiferHandBack(true);
-            verdict = calibration.judge(candidate);
+            verdict = calibration.judgeRetry(candidate, verdict);
             reportVerdict(verdict, true);
             if (!verdict.accepted()) form.setAquiferHandBack(false);
         }
@@ -176,8 +176,9 @@ final class StreamFormSampling {
 
     private static void reportVerdict(GradeSamplerCalibration.Verdict verdict, boolean aquifer) {
         Constants.LOG.info("[SR-GRADE-CALIBRATION] 河流坡度采样校准 reason={} aquifer={} land={} ocean={} "
+                        + "gridPoints={} "
                         + "outsideWindow={} above={} below={} candidateMs={} referenceMs={} speedup={}",
-                verdict.reason(), aquifer, verdict.land(), verdict.ocean(), verdict.outsideWindow(),
+                verdict.reason(), aquifer, verdict.land(), verdict.ocean(), verdict.land() + verdict.ocean(), verdict.outsideWindow(),
                 verdict.above(), verdict.below(), verdict.candidateNanos() / 1_000_000.0,
                 verdict.referenceNanos() / 1_000_000.0,
                 String.format(Locale.ROOT, "%.2f", verdict.speedup()));

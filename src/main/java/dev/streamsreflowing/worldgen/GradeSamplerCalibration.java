@@ -46,8 +46,21 @@ final class GradeSamplerCalibration {
     }
 
     Verdict judge(TerrainSampler candidate) {
+        return judge(candidate, false);
+    }
+
+    /** 首轮已经取全宿主样本但速度不足时，先计时。只有达到速度要求才补验另一张精度网格。 */
+    Verdict judgeRetry(TerrainSampler candidate, Verdict previous) {
+        return judge(candidate, previous.reason() == Reason.NO_SPEEDUP);
+    }
+
+    private Verdict judge(TerrainSampler candidate, boolean timedFirst) {
         var measured = new Measurement();
-        for (int index = 0; index < 450; index++) {
+        for (int order = 0; order < 450; order++) {
+            if (timedFirst && order == 225 && !measured.fastEnough()) {
+                return measured.finish(Reason.NO_SPEEDUP);
+            }
+            int index = timedFirst ? (order + 225) % 450 : order;
             int stride = index < 225 ? 211 : 512;
             int x = (index % 225 / 15 - 7) * stride;
             int z = (index % 15 - 7) * stride;
@@ -92,9 +105,7 @@ final class GradeSamplerCalibration {
         }
         Reason reason = measured.land < 120 ? Reason.TOO_FEW_LAND
                 : measured.outside > 0 ? Reason.INACCURATE
-                : measured.candidateNanos > 0
-                    && (double) measured.referenceNanos / measured.candidateNanos >= 1.1
-                    ? Reason.ACCEPTED : Reason.NO_SPEEDUP;
+                : measured.fastEnough() ? Reason.ACCEPTED : Reason.NO_SPEEDUP;
         return measured.finish(reason);
     }
 
@@ -103,6 +114,10 @@ final class GradeSamplerCalibration {
         int land, ocean, outside, worstX, worstZ;
         double above, below, worstDifference, candidateHeight, referenceHeight;
         long candidateNanos, referenceNanos;
+
+        boolean fastEnough() {
+            return candidateNanos > 0 && (double) referenceNanos / candidateNanos >= 1.1;
+        }
 
         void accept(int x, int z, double actual, double expected) {
             double difference = actual - expected;
