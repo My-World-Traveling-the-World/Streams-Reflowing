@@ -50,6 +50,43 @@ class RuntimePrewarmQueueTest {
         assertEquals(java.util.List.of(RuntimePrewarmQueue.Reason.FAILED), world.reasons);
     }
 
+    @Test void externallyCompletedPlateRetiresOnlyItsOwnRetry() {
+        var clock = new AtomicLong();
+        var queue = new RuntimePrewarmQueue<Integer>(16, clock::get);
+        var world = new World();
+        world.failures = 3;
+        queue.submit(4, DIRECT, world);
+        queue.submit(5, DIRECT, world);
+        clock.set(TimeUnit.SECONDS.toNanos(1));
+        assertTrue(queue.retryDue(4));
+        queue.acknowledgeReady(4);
+        assertFalse(queue.retryDue(4));
+        assertTrue(queue.retryDue(5));
+        assertEquals(1, queue.retryCount());
+        // 以后缓存淘汰并再次失败时，应从第一档退避开始。
+        queue.submit(4, DIRECT, world);
+        assertEquals(TimeUnit.SECONDS.toNanos(1), world.delays.getLast());
+    }
+
+    @Test void claimedRetryDoesNotWakeEveryPlayerUntilItFailsAgain() {
+        var clock = new AtomicLong();
+        var queue = new RuntimePrewarmQueue<Integer>(16, clock::get);
+        var world = new World();
+        var tasks = new ArrayDeque<Runnable>();
+        world.failures = 2;
+        queue.submit(4, DIRECT, world);
+        clock.set(TimeUnit.SECONDS.toNanos(1));
+        assertTrue(queue.retryDue(4));
+        assertEquals(1, queue.submit(4, tasks::add, world));
+        assertFalse(queue.retryDue(4));
+        assertEquals(0, queue.submit(4, tasks::add, world));
+        tasks.remove().run();
+        assertFalse(queue.retryDue(4));
+        assertEquals(TimeUnit.SECONDS.toNanos(2), world.delays.getLast());
+        clock.set(TimeUnit.SECONDS.toNanos(3));
+        assertTrue(queue.retryDue(4));
+    }
+
     @Test void withdrawnPermitIsDeferredAndCanResume() {
         var clock = new AtomicLong();
         var queue = new RuntimePrewarmQueue<Integer>(16, clock::get);

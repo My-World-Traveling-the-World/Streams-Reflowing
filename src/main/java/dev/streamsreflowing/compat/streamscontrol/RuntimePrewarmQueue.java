@@ -38,6 +38,8 @@ final class RuntimePrewarmQueue<K> {
             if (closed || pending.containsKey(key)
                     || retry != null && clock.getAsLong() - retry.after() < 0) return 0;
             job = new Job(retry == null ? 1 : Math.min(64, retry.attempt() + 1));
+            // 认领后由在途任务保管重试次数。排队期间不再唤醒同一范围内的静止玩家。
+            if (retry != null) retries.remove(key);
             pending.put(key, job);
         }
         try {
@@ -72,9 +74,8 @@ final class RuntimePrewarmQueue<K> {
         synchronized (this) {
             // 关闭或替换后的迟到任务不能重新写入本世界队列。
             if (!pending.remove(key, job) || closed) return;
-            if (reason == null) { retries.remove(key); return; }
+            if (reason == null) return;
             delay = TimeUnit.SECONDS.toNanos(Math.min(60, 1L << Math.min(6, job.attempt() - 1)));
-            retries.remove(key);
             retries.put(key, new Retry(job.attempt(), clock.getAsLong() + delay));
             while (retries.size() > capacity) retries.remove(retries.keySet().iterator().next());
         }
@@ -85,6 +86,11 @@ final class RuntimePrewarmQueue<K> {
     synchronized boolean retryDue(K key) {
         Retry retry = retries.get(key);
         return !closed && retry != null && clock.getAsLong() - retry.after() >= 0;
+    }
+
+    /** 区块生成或其他按需请求已补齐该板，撤销旧的退避记录。 */
+    synchronized void acknowledgeReady(K key) {
+        retries.remove(key);
     }
 
     synchronized void retainCoverage(Set<K> coverage) {

@@ -47,6 +47,7 @@ class RiverStartupWiringTest {
         // 行为测试走生产队列；另守正式扫描没有绕开重试与停止端口。
         assertTrue(source.contains("boolean retryDue = plates.stream().anyMatch(plate -> state.runtimeWork.retryDue(plate.key()));"));
         assertTrue(source.contains("if (!retryDue && previous != null"));
+        assertTrue(source.contains("state.runtimeWork.acknowledgeReady(plate.key());"));
         assertTrue(source.contains("state.runtimeWork.submit(plate, RUNTIME_EXECUTOR,"));
         assertTrue(source.contains("state.runtimeWork.close();"));
         assertTrue(source.contains("STARTUP_EXECUTOR.stop();"));

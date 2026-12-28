@@ -1,5 +1,15 @@
 # 河流开发指南与交接
 
+## 2026-12-28　Q32 河流后台重试清理
+
+09:51:56 已替换 WAYFARING 启用的河流包并按下方摘要回读确认。原包在工作区 `_audit/Q26-Q32-20261228/originals`，联合核对见同目录 `manifest.json`。本次共替换河流、长城、道路、Chunky AutoGen 4 个文件，另外 520 个摘要一致。
+
+玩家周围的板块经过退避后，若区块生成或其他请求已补齐该板，下一次扫描会清除它的重试记录。任务入队后由在途记录保存尝试次数，失败或撤回时按原退避规则重排。静止玩家只会被待处理且已到期的重试唤醒。
+
+客户端 `runtimeEnabled=false`，这项改动仅在启用玩家后台扫描时生效。主世界开局走 `STARTUP`，规划 API 和区块生成分别走 `PLAN_API` 与 `CHUNK_STEP`。河流、长城、道路依次启动。Chunky 独占时后台扫描继续让出资源。
+
+JDK 21 离线严格校验，重跑 `check test --rerun remapJar planContractJar --rerun-tasks`，56 份 XML 共 260 项，失败、错误、跳过均为零。修复前的排队反例见 `build/q32-before.log`，全量结果见 `build/verify-q32.log`。正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 共 3,433,673 字节，SHA-256 `6cae62a299bf8f10956f77a3b846a07f75a8f74aa9c05583cffa884037bb369e`。
+
 ## 2026-12-28　Q19 单水位湖泊探路
 
 `SingleLevelSamples` 在分配探路名额前检查第一步是否已访问。剩余方向按工作量从现有采样池领工。必须沿同一方向连续验证水下目标和两个中间列，抵达边界才成立。其他方向在下一次取高前停止，主任务等本批结束。启动仍按河流、长城、道路严格串行。

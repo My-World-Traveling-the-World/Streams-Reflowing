@@ -299,7 +299,10 @@ public final class StreamsPrewarmService {
                 int budget = MAX_RUNTIME_PLATES_PER_SCAN;
                 boolean saturated = false;
                 for (PlateRef plate : plates) {
-                    if (isReady(context, plate.key())) continue;
+                    if (isReady(context, plate.key())) {
+                        state.runtimeWork.acknowledgeReady(plate.key());
+                        continue;
+                    }
                     // 队列深度封顶:在途 plate 已经很多时不再入队,留待后续
                     // scan 继续补,避免一次性堆积几十个 plate 的脏 chunk。
                     if (RUNTIME_EXECUTOR.getQueue().size() + RUNTIME_EXECUTOR.getActiveCount()
