@@ -14,7 +14,7 @@
 
 JDK 21.0.5、Gradle 9.4.1 执行 `./gradlew.bat --offline --dependency-verification=strict --console=plain --max-workers=2 --no-build-cache --rerun-tasks check test remapJar planContractJar`，11 个任务全部执行，59 份 XML 共 290 项通过，失败、错误和跳过均为零。该仓缺少 `gradle/verification-metadata.xml`，本次单独核对了新版世界生成 API 的 named 和 devmod 文件摘要。构建前后 `src` 与这两份输入共 453 个文件的 SHA-256 一致。日志见 `build/verify-round10-final.log`。
 
-本地正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 共 3,450,893 字节，SHA-256 `7f94537f2415c123e8e73251dfdfd6c63570ccfccf2f9f7bd32a1ac1ce79f634`。计划契约 `build/contract/streams-plan-api.jar` 共 11,953 字节，SHA-256 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。两包完整性检查通过，`javap -public -s` 对照 11 个 API 类的公开签名全部一致。实机复测待核对冷建、重载、换档以及河流 → 长城 → 道路的启动次序。
+本地正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 共 3,450,893 字节，SHA-256 `7f94537f2415c123e8e73251dfdfd6c63570ccfccf2f9f7bd32a1ac1ce79f634`。计划契约 `build/contract/streams-plan-api.jar` 共 11,953 字节，SHA-256 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。两包完整性检查通过，`javap -public -s` 对照 11 个 API 类的公开签名全部一致。实机复测待核对冷建、重载、换档以及河流 → 长城 → 道路的启动次序。 已按 Fabric ID 替换 WAYFARING 启用包，回读 SHA-256 一致。
 
 ## 2026-12-29　巨构 V2 X04e 河道和河岸群系查询
 
