@@ -36,16 +36,12 @@ public abstract class BiomeMixin {
 
     @Unique
     private static Biome streamsreflowing$localLand(Object self, BlockPos pos) {
-        Biome ours = StreamBiomeBridge.ours;
-        if (ours == null || self != ours) {
-            return null;
-        }
-        StreamBiomeBridge.LandProbe probe = StreamBiomeBridge.landProbe;
+        StreamBiomeBridge.LandProbe probe = StreamBiomeBridge.probeFor(self);
         if (probe == null) {
             return null;
         }
         Holder<Biome> land = probe.at(pos.getX(), pos.getY(), pos.getZ());
-        return land == null || land.value() == ours ? null : land.value();
+        return land == null || land.value() == self ? null : land.value();
     }
 
     @Inject(method={"warmEnoughToRain(Lnet/minecraft/core/BlockPos;)Z"}, at={@At(value="HEAD")}, cancellable=true)

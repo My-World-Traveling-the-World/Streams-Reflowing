@@ -1,5 +1,13 @@
 # 河流开发指南与交接
 
+## 2026-12-29　清理跨档引用
+
+`StreamBiomeBridge` 将地表温度探针、河流群系和生物表绑定到同一个 `RiverEngine`。在世界引擎登记后才发布探针，清雪任务按引擎身份补齐群系。卸载只清理同一实例，停止时清空全部绑定。修复前 `clearActive` 后三项仍可达。同种子交替注册、旧实例迟到、旧清雪任务晚到与退出清空均有回归。[测试](src/test/java/dev/streamsreflowing/worldgen/StreamBiomeBridgeTest.java)
+
+JDK 21 严格离线执行 `check test remapJar planContractJar`，Fabric 60 套件 292 项通过，失败、错误、跳过均为零。Forge、NeoForge 同名读取方已随接口更新，本次构建目标为 Fabric。启用包 `streamsreflowing-2.12.8-fix19.jar` 回读 SHA-256 为 `34b7f7af5d51a0210486097689e9574fffe1b4e93c9d1ec6ac25171a47210e45`。与本次巡航包组合离线检验普通池宽度 1、2、3、6、10 共 35 个档位，紧急池均保持 2。
+
+低规划上限仍需向预览、湖泊、流向和结构筛查提供原始河网。复测需区分开局板、区块按需板与玩家巡航请求。先由河流发布就绪，再由长城发布保护，最后启动道路。
+
 ## 2026-12-29　巨构 V2 第十轮河流集成
 
 `RiverStartupSession.submitPlates` 每阶段最多提交工人数个任务。144 板全冷、7 工人时查缓存和建板各提交 7 次，全部命中时建板提交 0 次。单板失败后继续结算其余板块，整轮失败时阻止就绪发布。计划 API 预热时，若共享缓存淘汰了本线程仍持有的河网，可重新发布并完成同板排队请求。

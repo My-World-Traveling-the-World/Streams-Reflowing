@@ -15,8 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class StreamBiomeSpawnsMixin {
     @Inject(method={"getMobSettings"}, at={@At(value="HEAD")}, cancellable=true, require=0, expect=0)
     private void streamsreflowing$riverSpawns(CallbackInfoReturnable<MobSpawnSettings> cir) {
-        if (this == StreamBiomeBridge.ours && StreamBiomeBridge.riverSpawns != null) {
-            cir.setReturnValue(StreamBiomeBridge.riverSpawns);
+        MobSpawnSettings spawns = StreamBiomeBridge.spawnsFor(this);
+        if (spawns != null) {
+            cir.setReturnValue(spawns);
         }
     }
 }

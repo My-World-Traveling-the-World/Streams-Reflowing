@@ -421,7 +421,7 @@ extends Feature<NoneFeatureConfiguration> {
             Constants.LOG.info("[SR-REBIOME] chunk {},{} streamMode={} lakeMode={} | picked river={} | ours={} | streamStamp={} lakeStamp={}", n, n2, n3, n4, holder2.unwrapKey().map(Object::toString).orElse("?"), holder3 == null ? "MISSING" : holder3.unwrapKey().map(Object::toString).orElse("?"), holder4.unwrapKey().map(Object::toString).orElse("?"), holder5.unwrapKey().map(Object::toString).orElse("?"));
         }
         if (holder3 != null) {
-            StreamBiomeBridge.set(holder3.value(), ((Biome)holder.value()).getMobSettings());
+            StreamBiomeBridge.set(riverEngine, holder3.value(), ((Biome)holder.value()).getMobSettings());
         }
         ChunkAccess chunkAccess = worldGenLevel.getChunk(n >> 4, n2 >> 4);
         boolean bl3 = false;

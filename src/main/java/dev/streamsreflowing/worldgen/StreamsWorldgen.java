@@ -201,7 +201,6 @@ public final class StreamsWorldgen {
             final RTFBridge.Handle handle = Boolean.getBoolean("streamsreflowing.nortfheights") ? null : RTFBridge.handleFor(randomState);
             final RiverFlowField.BiomeClass biomeClass = Boolean.getBoolean("streamsreflowing.noshareoceancache") ? (n, n2) -> biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(chunkGenerator.getSeaLevel()), QuartPos.fromBlock(n2), sampler).is(BiomeTags.IS_OCEAN) ? 2 : 0 : RiverFlowFields.classifierFor(serverLevel);
             int seaLevel = chunkGenerator.getSeaLevel();
-            StreamBiomeBridge.landProbe = (n, n2, n3) -> biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(n2), QuartPos.fromBlock(n3), sampler);
             FastCal fastCal = StreamTerrainCalibration.estimate(chunkGenerator, randomState, biomeSource, sampler,
                     QuartPos.fromBlock(seaLevel), terrainSampler, serverLevel);
             FastCal calibration = fastCal.gradePolicy() >= 1 || Boolean.getBoolean("streamsreflowing.hybridgrid") ? fastCal : new FastCal(terrainSampler, null, false, 0, null, null);
@@ -387,6 +386,8 @@ public final class StreamsWorldgen {
             riverEngine2.setSanctuaries(dev.streamsreflowing.compat.SanctuaryIntegration.read(serverLevel));
             riverEngine2.setStreamsEnabled(Services.PLATFORM.generateStreams());
             a.put(serverLevel, riverEngine2);
+            StreamBiomeBridge.attach(riverEngine2, (x, y, z) -> biomeSource.getNoiseBiome(
+                    QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler));
             WORLDGEN_ENGINES.attach(randomState, riverEngine2);
             StreamPrefetcher.warmWorldOrigin(riverEngine2);
             return riverEngine2;
@@ -464,7 +465,10 @@ public final class StreamsWorldgen {
         Map<ServerLevel, RiverEngine> map = a;
         synchronized (map) {
             riverEngine = a.remove(serverLevel);
-            if (riverEngine != null) WORLDGEN_ENGINES.detach(serverLevel.getChunkSource().randomState(), riverEngine);
+            if (riverEngine != null) {
+                WORLDGEN_ENGINES.detach(serverLevel.getChunkSource().randomState(), riverEngine);
+                StreamBiomeBridge.detach(riverEngine);
+            }
         }
         if (riverEngine != null) {
             riverEngine.close();
@@ -480,6 +484,7 @@ public final class StreamsWorldgen {
         List<RiverEngine> closing;
         synchronized (a) {
             WORLDGEN_ENGINES.clear();
+            StreamBiomeBridge.clear();
             closing = List.copyOf(a.values());
             a.clear();
         }
