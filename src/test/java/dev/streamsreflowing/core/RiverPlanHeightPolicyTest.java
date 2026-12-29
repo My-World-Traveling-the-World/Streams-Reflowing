@@ -11,6 +11,7 @@ import dev.streamsreflowing.core.river.RiverNetwork;
 import dev.streamsreflowing.core.river.RiverSegment;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import java.lang.reflect.Field;
+import java.util.AbstractList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -138,6 +139,41 @@ class RiverPlanHeightPolicyTest {
         } finally {
             current.set(null, previous);
             engine.close();
+        }
+    }
+
+    @Test void leanQueriesReuseConstructionSectionsButKeepUncorrectedFlow() {
+        var segments = List.of(new RiverSegment(-64, 0, 80, 2, 64, 0, 80, 6));
+        var lakes = List.of(new Lake(79, 3, 1, -3, 0, 1, 1, new long[]{1L}));
+        var lakeReads = new AtomicInteger();
+        var warmed = engine(new AbstractList<Lake>() {
+            @Override public int size() { return lakes.size(); }
+            @Override public Lake get(int index) {
+                lakeReads.incrementAndGet();
+                return lakes.get(index);
+            }
+        }, segments);
+        var cold = engine(lakes, segments);
+        try {
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) warmed.plan(x, z);
+            }
+            ColumnPlan outlet = warmed.plan(0, 0);
+            assertEquals(79, outlet.waterSurfaceY());
+            assertNotEquals(outlet.flowDirZ(), outlet.fluidFlowDirZ(), "变宽河段应有横向流速修正");
+            assertTrue(lakeReads.getAndSet(0) > 0);
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    assertEquals(cold.planLean(x, z), warmed.planLean(x, z));
+                }
+            }
+            assertEquals(0, lakeReads.get(), "正式断面已包含湖口水位");
+            assertSame(ColumnPlan.NONE, warmed.planLean(1, -31), "同一缓存槽的其他列不能借用河道");
+            assertEquals(cold.planLean(0, 0), warmed.planLean(0, 0));
+            assertSame(outlet, warmed.plan(0, 0));
+        } finally {
+            warmed.close();
+            cold.close();
         }
     }
 

@@ -95,7 +95,8 @@ public final class RiverEngine {
         Arrays.fill(lArray, Long.MIN_VALUE);
         return lArray;
     });
-    private final ThreadLocal<ColumnPlan[]> P = ThreadLocal.withInitial(() -> new ColumnPlan[8192]);
+    // 只查询轻量计划的线程也会探测正式缓存，首次正式施工时再分配。
+    private final ThreadLocal<ColumnPlan[]> fullPlans = new ThreadLocal<>();
     private final ThreadLocal<long[]> Q = ThreadLocal.withInitial(() -> {
         long[] lArray = new long[8192];
         Arrays.fill(lArray, Long.MIN_VALUE);
@@ -681,10 +682,10 @@ public final class RiverEngine {
         int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
         if (ceiling < this.f.seaLevel() - 1) return false;
         if (this.planCeiling.get() == ceiling) return true;
-        Arrays.fill(this.O.get(), Long.MIN_VALUE);
+        ColumnPlan[] plans = fullPlans.get();
+        if (plans != null) Arrays.fill(plans, null);
         Arrays.fill(this.Q.get(), Long.MIN_VALUE);
         Arrays.fill(this.W.get(), Long.MIN_VALUE);
-        Arrays.fill(this.P.get(), null);
         Arrays.fill(this.R.get(), null);
         Arrays.fill(this.X.get(), null);
         this.planCeiling.set(ceiling);
@@ -703,7 +704,11 @@ public final class RiverEngine {
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         long[] lArray = this.O.get();
-        ColumnPlan[] columnPlanArray = this.P.get();
+        ColumnPlan[] columnPlanArray = fullPlans.get();
+        if (columnPlanArray == null) {
+            columnPlanArray = new ColumnPlan[N];
+            fullPlans.set(columnPlanArray);
+        }
         if (lArray[n3] == l && (columnPlan = columnPlanArray[n3]) != null) {
             return availablePlan(columnPlan);
         }
@@ -713,6 +718,11 @@ public final class RiverEngine {
         this.S.get()[n3] = this.U.get()[0];
         this.T.get()[n3] = this.V.get()[0];
         return availablePlan(columnPlan);
+    }
+
+    private ColumnPlan cachedFullPlan(long key, int slot) {
+        ColumnPlan[] plans = fullPlans.get();
+        return plans != null && this.O.get()[slot] == key ? plans[slot] : null;
     }
 
     public String planDiag(int n, int n2) {
@@ -800,8 +810,9 @@ public final class RiverEngine {
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
         RiverNetwork riverNetwork = null;
         int n4 = -1;
-        if (this.O.get()[n3] == l && this.P.get()[n3] != null) {
-            if (!this.P.get()[n3].inCorridor()) {
+        ColumnPlan primary = cachedFullPlan(l, n3);
+        if (primary != null) {
+            if (!primary.inCorridor()) {
                 return null;
             }
             riverNetwork = this.S.get()[n3];
@@ -832,22 +843,30 @@ public final class RiverEngine {
     }
 
     /** 轻量计划只省去横向流向修正，主河槽和施工断面与正式计划保持一致。 */
-    public ColumnPlan planLean(int n, int n2) {
-        ColumnPlan columnPlan;
-        if (!prepareRiverPlan() || inSanctuary(n, n2)) return ColumnPlan.NONE;
-        long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-        int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
-        long[] lArray = this.Q.get();
-        ColumnPlan[] columnPlanArray = this.R.get();
-        if (lArray[n3] == l && (columnPlan = columnPlanArray[n3]) != null) {
-            return availablePlan(columnPlan);
+    public ColumnPlan planLean(int x, int z) {
+        if (!prepareRiverPlan() || inSanctuary(x, z)) return ColumnPlan.NONE;
+        long key = a(x, z);
+        int slot = (x * 31 + z) & (N - 1);
+        long[] keys = this.Q.get();
+        ColumnPlan[] plans = this.R.get();
+        if (keys[slot] == key && plans[slot] != null) return availablePlan(plans[slot]);
+
+        ColumnPlan plan = cachedFullPlan(key, slot);
+        if (plan == null) {
+            LEAN_CALLS.incrementAndGet();
+            RiverSample sample = this.c(x + 0.5, z + 0.5, this.n);
+            plan = sample == null ? ColumnPlan.NONE : this.a(x + 0.5, z + 0.5, sample, false);
+        } else if (Double.compare(plan.flowDirX(), plan.fluidFlowDirX()) != 0
+                || Double.compare(plan.flowDirZ(), plan.fluidFlowDirZ()) != 0) {
+            // 复用已算好的湖口和断面，轻量计划的流体方向取修正前的河段方向。
+            plan = new ColumnPlan(plan.inChannel(), plan.inCorridor(), plan.waterSurfaceY(), plan.bedY(),
+                    plan.bankBlend(), plan.distance(), plan.width(), plan.gradeY(), plan.slope(),
+                    plan.flowDirX(), plan.flowDirZ(), plan.terminal(), plan.source(), plan.upstreamSlope(),
+                    plan.flowDirX(), plan.flowDirZ(), plan.distToOutlet());
         }
-        LEAN_CALLS.incrementAndGet();
-        RiverSample riverSample = this.c((double)n + 0.5, (double)n2 + 0.5, this.n);
-        ColumnPlan columnPlan2 = riverSample == null ? ColumnPlan.NONE : this.a((double)n + 0.5, (double)n2 + 0.5, riverSample, false);
-        lArray[n3] = l;
-        columnPlanArray[n3] = columnPlan2;
-        return availablePlan(columnPlan2);
+        keys[slot] = key;
+        plans[slot] = plan;
+        return availablePlan(plan);
     }
 
     private RiverSample b(double d, double d2, double d3) {

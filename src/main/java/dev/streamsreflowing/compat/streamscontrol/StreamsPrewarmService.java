@@ -1,5 +1,6 @@
 package dev.streamsreflowing.compat.streamscontrol;
 
+import com.google.common.collect.MapMaker;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -21,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateSource;
@@ -86,7 +90,8 @@ public final class StreamsPrewarmService {
     private static final AtomicInteger SAVING_DEPTH = new AtomicInteger();
     private static final Object SAVING_GATE = new Object();
     private static long savingGeneration;
-    private static final ConcurrentHashMap<ServerLevel, WorldState> STATES = new ConcurrentHashMap<>();
+    // 只要旧世界句柄仍在，查询就应看到原会话的 STOPPED。状态不能反向持有世界。
+    private static final ConcurrentMap<ServerLevel, WorldState> STATES = new MapMaker().weakKeys().makeMap();
     private static final StartupExecutorPool STARTUP_EXECUTOR = new StartupExecutorPool();
     private static final ThreadPoolExecutor RUNTIME_EXECUTOR = new ThreadPoolExecutor(
             1, StreamsRuntimeLoadPolicy.hardMaximumThreads(), 30L, TimeUnit.SECONDS,
@@ -131,14 +136,15 @@ public final class StreamsPrewarmService {
             List<PlateRef> plates = enumeratePlates(context, centerX, centerZ,
                     config.startupRadiusChunks());
             StreamsSamplerModeController.ensureInitialPlateCacheCapacity(plates.size());
-            ExecutorService executor = STARTUP_EXECUTOR.get(config.startupPlateWorkers());
+            int workers = config.startupPlateWorkers();
+            ExecutorService executor = STARTUP_EXECUTOR.get(workers);
             // 第一段：并行探测磁盘缓存。上一局预热完成时每块板都已增量落盘
             // （saves/<world>/streamsreflowing/<dim>/r.<cx>.<cz>.srn），这里把它们读回内存，
             // 既计入 alreadyReady，也不再进入第二段的 build —— 第二次进同一存档就是 0 次构建。
             // 在磁盘缓存探测前点亮卡片，缓存全命中仍能看到真实等待。
             long cacheStarted = System.nanoTime();
-            state.startupWork.beginCache(plates.size(), config.startupPlateWorkers());
-            int[] states = primePlateStates(context, plates, executor, state.startupWork);
+            state.startupWork.beginCache(plates.size(), workers);
+            int[] states = primePlateStates(context, plates, executor, workers, state.startupWork);
             int ready = 0;
             int restoredFromDisk = 0;
             List<PlateRef> missing = new ArrayList<>();
@@ -156,25 +162,21 @@ public final class StreamsPrewarmService {
                             + "plates={}, alreadyReady={}, restoredFromDisk={}, buildOwners={}, "
                             + "samplerThreads={}, plateScale={}.",
                     centerX, centerZ, config.startupRadiusChunks(), plates.size(), alreadyReady,
-                    restored, config.startupPlateWorkers(), config.startupSamplerThreads(),
+                    restored, workers, config.startupSamplerThreads(),
                     context.plateScale());
             // 阶段切换保留会话起点，命中缓存也计入已就绪板块。
-            state.startupWork.progress(plates.size(), alreadyReady, config.startupPlateWorkers());
+            state.startupWork.progress(plates.size(), alreadyReady, workers);
             long buildStarted = System.nanoTime();
             int progressStep = Math.max(1, plates.size() / 10);
-            List<CompletableFuture<Void>> futures = new ArrayList<>(missing.size());
-            for (PlateRef plate : missing) {
-                futures.add(state.startupWork.submit(executor, () -> {
-                    int done = state.startupWork.buildPlate(plate.key(),
-                            () -> context.engine().preparePlate(plate.key(), PlateSource.STARTUP));
-                    if (done >= 0 && (done == plates.size() || done % progressStep == 0)) {
-                        LOGGER.info("Streams startup prewarm progress: {}/{} plates, elapsedMs={}.",
-                                done, plates.size(), elapsedMillis(started));
-                    }
-                }));
-            }
-            CompletableFuture<Void> combined = CompletableFuture.allOf(
-                    futures.toArray(new CompletableFuture[0]));
+            CompletableFuture<Void> combined = state.startupWork.submitPlates(executor, missing.size(), workers, slot -> {
+                PlateRef plate = missing.get(slot);
+                int done = state.startupWork.buildPlate(plate.key(),
+                        () -> context.engine().preparePlate(plate.key(), PlateSource.STARTUP));
+                if (done >= 0 && (done == plates.size() || done % progressStep == 0)) {
+                    LOGGER.info("Streams startup prewarm progress: {}/{} plates, elapsedMs={}.",
+                            done, plates.size(), elapsedMillis(started));
+                }
+            });
             state.startup.completeWhen(combined.whenComplete((ignored, failure) -> {
                 state.startupWork.finish(failure == null);
                 long elapsed = elapsedMillis(started);
@@ -208,18 +210,28 @@ public final class StreamsPrewarmService {
     }
 
     /** 仅查询现有状态；不创建引擎、世界状态或新的后台任务。 */
-    public static dev.streamsreflowing.api.RiverPlanApi.Startup startupStatus(ServerLevel level) {
+    public static RiverPlanApi.Startup startupStatus(ServerLevel level) {
         WorldState state = STATES.get(level);
-        return state == null
-                ? new dev.streamsreflowing.api.RiverPlanApi.Startup(0,
-                        dev.streamsreflowing.api.RiverPlanApi.Phase.NOT_STARTED, "本世界尚无启动会话")
-                : state.startup.snapshot();
+        if (state != null) return state.startup.snapshot();
+        return level.getServer().isStopped()
+                ? new RiverPlanApi.Startup(0, RiverPlanApi.Phase.STOPPED, "世界已停止")
+                : new RiverPlanApi.Startup(0, RiverPlanApi.Phase.NOT_STARTED, "本世界尚无启动会话");
     }
 
     /** 只读当前世界的生命周期，不以可能属于其他世界的进度卡片充当预取许可。 */
     public static boolean speculativePrefetchAllowed(ServerLevel level) {
         var state = STATES.get(level);
         return state != null && state.startup.allowsSpeculativePrefetch();
+    }
+
+    /** 会话创建时绑定停止标志，逐列查询直接读标志，避免两次额外查表。 */
+    public static BooleanSupplier planSessionActive(ServerLevel level) {
+        var state = STATES.get(level);
+        if (state != null) return () -> !state.closed && !level.getServer().isStopped();
+        return () -> {
+            var current = STATES.get(level);
+            return (current == null || !current.closed) && !level.getServer().isStopped();
+        };
     }
 
     public static int completedRadiusBlocks(ServerLevel level) {
@@ -339,12 +351,13 @@ public final class StreamsPrewarmService {
 
     public static void stop(MinecraftServer server) {
         ServerLevel level = server.overworld();
-        WorldState state = level == null ? null : STATES.remove(level);
+        WorldState state = level == null ? null : STATES.computeIfAbsent(level, ignored -> new WorldState());
         if (state != null) {
             state.closed = true;
             state.startup.stop();
             state.startupWork.close();
             state.runtimeWork.close();
+            state.playerCenters.clear();
         }
         STARTUP_EXECUTOR.stop();
         if (level != null) StreamsGpuTerrainSampler.close(level);
@@ -533,24 +546,19 @@ public final class StreamsPrewarmService {
      * 绝不让它打断整轮启动预热。</p>
      */
     private static int[] primePlateStates(EngineContext context, List<PlateRef> plates,
-                                          ExecutorService executor, RiverStartupSession session) {
+                                          ExecutorService executor, int workers, RiverStartupSession session) {
         int[] states = new int[plates.size()];
-        List<CompletableFuture<Void>> priming = new ArrayList<>(plates.size());
-        for (int index = 0; index < plates.size(); index++) {
-            int slot = index;
-            PlateKey key = plates.get(index).key();
-            priming.add(session.submit(executor, () -> {
-                try {
-                    states[slot] = plateState(context, key);
-                } catch (Throwable failure) {
-                    states[slot] = 0;
-                } finally {
-                    // 未命中也完成了探测，不能让检查计数永远卡在最后几块。
-                    session.cacheChecked(states[slot]);
-                }
-            }));
-        }
-        CompletableFuture.allOf(priming.toArray(new CompletableFuture[0])).join();
+        session.submitPlates(executor, plates.size(), workers, slot -> {
+            PlateKey key = plates.get(slot).key();
+            try {
+                states[slot] = plateState(context, key);
+            } catch (Throwable failure) {
+                states[slot] = 0;
+            } finally {
+                // 未命中也完成了探测，不能让检查计数永远卡在最后几块。
+                session.cacheChecked(states[slot]);
+            }
+        }).join();
         return states;
     }
 

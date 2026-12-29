@@ -16,10 +16,12 @@ import net.minecraft.world.level.WorldGenLevel;
 public final class StreamsPlanProvider implements RiverPlanApi.Provider {
     @Override public RiverPlanApi.Session open(Object world) {
         if (!(world instanceof WorldGenLevel level)) throw new IllegalArgumentException("需要服务端世界句柄");
-        RiverEngine engine = StreamsWorldgen.engine(level);
         ServerLevel serverLevel = level.getLevel();
+        var active = StreamsPrewarmService.planSessionActive(serverLevel);
+        RiverEngine engine = StreamsWorldgen.engineForPlan(level, active);
         return new WorldBoundRiverSession(new EngineSession(engine, serverLevel),
-                () -> StreamsWorldgen.engineIfPresent(serverLevel) == engine);
+                () -> active.getAsBoolean() && !engine.isClosed()
+                        && StreamsWorldgen.engineIfPresent(serverLevel) == engine);
     }
 
     @Override public RiverPlanApi.Startup startup(Object world) {

@@ -1,5 +1,29 @@
 # 河流开发指南与交接
 
+## 2026-12-29　巨构 V2 第十轮河流集成
+
+`RiverStartupSession.submitPlates` 每阶段最多提交工人数个任务。144 板全冷、7 工人时查缓存和建板各提交 7 次，全部命中时建板提交 0 次。单板失败后继续结算其余板块，整轮失败时阻止就绪发布。计划 API 预热时，若共享缓存淘汰了本线程仍持有的河网，可重新发布并完成同板排队请求。
+
+世界停止后，`startupStatus` 返回该世界原会话编号与 `STOPPED`，从未开始预热的世界返回编号 0。旧计划会话检查世界停止标志与引擎身份。新请求在引擎注册锁内检查世界状态。离线探针覆盖服务器停止标记尚未生效的窗口，旧世界重新打开计划返回 `FAILED`。
+
+16×16 湖口样例逐列对拍，复用正式断面的轻量计划与独立冷查结果一致，重复读取湖列表从 1,415 次降至 0 次。普通区块首轮地表读取从 768 次降至 512 次。距河口超过 24 格的河槽列跳过 25 次湖泊查询，岸坡仍检查邻湖。削峰补水在探测支撑后把游标移回目标列。圣名之城相对坐标 `(128,65,1016)` 的下方和四向支撑用例均只写目标列。岸草在尝试过配置地物后复查空气，双格草检查上部空间。
+
+河网 `.srn` 按同一打开文件的长度校验计数、有限数值、湖泊尺寸及掩码字数，确认损坏后撤销命中。流向 `.srt` 按区块批量转换大端高度，读到 gzip 末尾校验 CRC，临时文件替换失败时保留待写标记。两种格式沿用原版本。`.srn` 的结构检查只能识别破坏这些约束的损坏。
+
+`StreamFlowGrid.publishCarvedTile` 在清理网格所用的锁内检查引擎关闭标志，拒绝旧世界迟到的河床流向。同世界其他区域失效后仍可正常提交。`FeaturePlacementTest` 复现旧值 Y=65 在切换间隙滞留，继而覆盖新世界 Y=81 的内存和磁盘记录。修复后间隙查询为空，内存与磁盘重开均读到 Y=81。修复前记录见 `build/verify-round10-carve-flow-red.xml`。
+
+JDK 21.0.5、Gradle 9.4.1 执行 `./gradlew.bat --offline --dependency-verification=strict --console=plain --max-workers=2 --no-build-cache --rerun-tasks check test remapJar planContractJar`，11 个任务全部执行，59 份 XML 共 290 项通过，失败、错误和跳过均为零。该仓缺少 `gradle/verification-metadata.xml`，本次单独核对了新版世界生成 API 的 named 和 devmod 文件摘要。构建前后 `src` 与这两份输入共 453 个文件的 SHA-256 一致。日志见 `build/verify-round10-final.log`。
+
+本地正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 共 3,450,893 字节，SHA-256 `7f94537f2415c123e8e73251dfdfd6c63570ccfccf2f9f7bd32a1ac1ce79f634`。计划契约 `build/contract/streams-plan-api.jar` 共 11,953 字节，SHA-256 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。两包完整性检查通过，`javap -public -s` 对照 11 个 API 类的公开签名全部一致。实机复测待核对冷建、重载、换档以及河流 → 长城 → 道路的启动次序。
+
+## 2026-12-29　巨构 V2 X04e 河道和河岸群系查询
+
+`StreamBiomeBlacklist.ChunkChecks` 在单次地物生成内按 4×4×4 噪声群系格复用 `Holder<Biome>`。16 个水平槽各存最近一次查询的三维格坐标，首次遇到圈外候选列才分配数组。河床开挖使用独立实例，岸边配置地物、河道水草和普通河岸植被在另一次生成内共享。岸边先排除超出种植半径的列。每列独立检查巨构范围和用户配置。
+
+`SanctuaryProtectionTest` 在负坐标区块逐列比对直查和缓存结果。平地 Y=63 时 `getUncachedNoiseBiome` 从 256 次降至 16 次，双向上坡 Y=63+局部X+局部Z 时降至 80 次，512 列判定全部一致。另测整块快照内零查询、同格圈内外、跨区块、Y=-1 与 6000、边界及黑名单变化。这组数据衡量区块生成的底层调用次数，整轮预热耗时仍待实测。
+
+JDK 21 执行 `./gradlew.bat --offline --dependency-verification=strict --console=plain check test --rerun remapJar planContractJar --rerun-tasks`，57 份 XML 共 271 项通过，失败、错误和跳过均为零。日志见 `build/verify-x04e.log`。本地正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 的 SHA-256 为 `fa9ae9230f1ca33b68f9f3cc99da6ac286a77dbbfcd1c6b22b8e8088c38cd389`，契约包 `build/contract/streams-plan-api.jar` 为 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。实机沿用 X04d 的串行复测顺序。
+
 ## 2026-12-28　巨构 V2 第四轮 X04d
 
 `SanctuaryIntegration` 在创建主世界引擎和默认世界加载回调完成后读取两座巨构的 `bounds_v1`。`[cx,cz,r]` 表示逐列闭圆，`[cx,cz,r,16]` 额外纳入中心 `(区块最小 X + 8, 区块最小 Z + 8)` 落在圆中的整个区块。空结果沿用现有群系标签。只有已发布边界的对应巨构四种专属群系可以在圈外跳过默认 `no_streams` 标签，显式配置的群系、命名空间和标签仍会拦截。

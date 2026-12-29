@@ -580,6 +580,15 @@ public final class StreamFlowGrid {
         return (s / 1.7 + 1.0) * 0.5 * 4.0;
     }
 
+    /** 换档先关引擎再持锁清理。河床断面只依赖本世界，其他区域的网格失效仍允许它提交。 */
+    public static void publishCarvedTile(RiverEngine engine, int cx, int cz, RawFlowTiles.Tile tile) {
+        synchronized (CACHE_GATE) {
+            if (engine.isClosed()) return;
+            RawFlowTiles.put(cx, cz, tile);
+            FlowTrace.tilesFromCarve.incrementAndGet();
+        }
+    }
+
     private static RawFlowTiles.Tile tileOrCompute(RiverEngine engine, int cx, int cz, long generation) {
         RawFlowTiles.Tile tile;
         synchronized (CACHE_GATE) {

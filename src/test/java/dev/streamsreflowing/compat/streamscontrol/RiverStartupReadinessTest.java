@@ -12,6 +12,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 测河流自己的发布出口；发布回调作为端口，不用道路 Fake 替代河流状态。 */
 class RiverStartupReadinessTest {
+    @Test void stoppingBeforeStartupDoesNotInventAnApiSession() {
+        var gate = new RiverStartupReadiness();
+        gate.stop();
+        assertEquals(dev.streamsreflowing.api.RiverPlanApi.Phase.STOPPED, gate.snapshot().phase());
+        assertEquals(0, gate.snapshot().session());
+        assertFalse(gate.begin());
+    }
+
     @Test void onlyTheSameWorldCompletedOrDisabledSessionPermitsSpeculativePrefetch() {
         var first = new RiverStartupReadiness();
         var other = new RiverStartupReadiness();

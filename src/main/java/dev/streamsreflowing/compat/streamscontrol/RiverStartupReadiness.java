@@ -55,7 +55,8 @@ final class RiverStartupReadiness {
         else if (!started) phase = RiverPlanApi.Phase.NOT_STARTED;
         else if (!completion.isDone()) phase = RiverPlanApi.Phase.BUILDING;
         else phase = RiverPlanApi.Phase.valueOf(completion.getNow(Outcome.NOT_STARTED).name());
-        return new RiverPlanApi.Startup(session, phase, phase == RiverPlanApi.Phase.FAILED ? failureReason : "");
+        return new RiverPlanApi.Startup(stopped && !started ? 0 : session, phase,
+                phase == RiverPlanApi.Phase.FAILED ? failureReason : "");
     }
 
     /** 正式启动建板完成前，原点及玩家附近的推测性预取均不抢占构建所有权。 */

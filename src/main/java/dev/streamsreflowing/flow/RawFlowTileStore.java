@@ -12,12 +12,11 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
@@ -35,7 +34,7 @@ public final class RawFlowTileStore {
     private RawFlowTileStore() {
     }
 
-    public static void initStore(Path dir, long fp) {
+    public static synchronized void initStore(Path dir, long fp) {
         storeDir = dir;
         fingerprint = fp;
         REGIONS.clear();
@@ -78,40 +77,35 @@ public final class RawFlowTileStore {
         return storeDir.resolve("t." + rx + "." + rz + ".srt");
     }
 
-    /*
-     * Enabled aggressive block sorting
-     * Enabled unnecessary exception pruning
-     * Enabled aggressive exception aggregation
-     */
     private static Region readRegion(int rx, int rz) {
         Region region = new Region();
         Path f = RawFlowTileStore.fileFor(rx, rz);
-        if (!Files.isRegularFile(f, new LinkOption[0])) {
+        if (!Files.isRegularFile(f)) {
             return region;
         }
-        try (InputStream raw = Files.newInputStream(f, new OpenOption[0]);
-             DataInputStream in = new DataInputStream(new GZIPInputStream(new BufferedInputStream(raw)));){
-            if (in.readInt() != 1397904433 || in.readInt() != 1 || in.readLong() != fingerprint) {
-                Region region2 = region;
-                return region2;
+        // 按区块传输 256 个大端 short，复用区域内的转换缓冲区。
+        try (InputStream raw = Files.newInputStream(f);
+             var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(raw, 8192)))) {
+            if (in.readInt() != MAGIC || in.readInt() != VERSION || in.readLong() != fingerprint) {
+                return region;
             }
-            byte[] present = new byte[128];
+            byte[] present = new byte[PER_REGION / Byte.SIZE];
             in.readFully(present);
-            int i = 0;
-            while (i < 1024) {
-                if ((present[i >> 3] & 1 << (i & 7)) != 0) {
-                    byte[] dirX = new byte[256];
-                    byte[] dirZ = new byte[256];
-                    short[] surfaceY = new short[256];
-                    in.readFully(dirX);
-                    in.readFully(dirZ);
-                    for (int c = 0; c < 256; ++c) {
-                        surfaceY[c] = in.readShort();
-                    }
-                    region.tiles[i] = new RawFlowTiles.Tile(dirX, dirZ, surfaceY);
-                }
-                ++i;
+            byte[] heightBytes = new byte[RawFlowTiles.COLUMNS * Short.BYTES];
+            var heights = ByteBuffer.wrap(heightBytes).asShortBuffer();
+            for (int i = 0; i < PER_REGION; i++) {
+                if ((present[i >> 3] & 1 << (i & 7)) == 0) continue;
+                byte[] dirX = new byte[RawFlowTiles.COLUMNS];
+                byte[] dirZ = new byte[RawFlowTiles.COLUMNS];
+                short[] surfaceY = new short[RawFlowTiles.COLUMNS];
+                in.readFully(dirX);
+                in.readFully(dirZ);
+                in.readFully(heightBytes);
+                heights.get(0, surfaceY);
+                region.tiles[i] = new RawFlowTiles.Tile(dirX, dirZ, surfaceY);
             }
+            // GZIPInputStream 读到 EOF 才核对 CRC 和解压长度；额外正文也不能算完整区域。
+            if (in.read() != -1) throw new IOException("Unexpected flow-tile data");
             return region;
         }
         catch (IOException | RuntimeException e) {
@@ -120,7 +114,7 @@ public final class RawFlowTileStore {
         }
     }
 
-    public static void flush() {
+    public static synchronized void flush() {
         if (!RawFlowTileStore.enabled()) {
             return;
         }
@@ -134,38 +128,55 @@ public final class RawFlowTileStore {
     }
 
     private static void writeRegion(int rx, int rz, Region region) {
+        Path tmp = null;
         try {
-            Files.createDirectories(storeDir, new FileAttribute[0]);
-            byte[] present = new byte[128];
+            Files.createDirectories(storeDir);
+            byte[] present = new byte[PER_REGION / Byte.SIZE];
             int count = 0;
-            for (int i = 0; i < 1024; ++i) {
+            for (int i = 0; i < PER_REGION; ++i) {
                 if (region.tiles[i] == null || !RawFlowTileStore.hasFlow(region.tiles[i])) continue;
                 int n = i >> 3;
                 present[n] = (byte)(present[n] | (byte)(1 << (i & 7)));
                 ++count;
             }
-            Path tmp = RawFlowTileStore.fileFor(rx, rz).resolveSibling(String.valueOf(RawFlowTileStore.fileFor(rx, rz).getFileName()) + ".tmp");
-            try (OutputStream raw = Files.newOutputStream(tmp, new OpenOption[0]);
-                 DataOutputStream out = new DataOutputStream(new GZIPOutputStream(new BufferedOutputStream(raw)));){
-                out.writeInt(1397904433);
-                out.writeInt(1);
+            Path target = fileFor(rx, rz);
+            tmp = Files.createTempFile(storeDir, target.getFileName() + ".", ".tmp");
+            try (OutputStream raw = Files.newOutputStream(tmp);
+                 var out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(raw, 8192)))) {
+                out.writeInt(MAGIC);
+                out.writeInt(VERSION);
                 out.writeLong(fingerprint);
                 out.write(present);
-                for (int i = 0; i < 1024; ++i) {
+                byte[] heightBytes = new byte[RawFlowTiles.COLUMNS * Short.BYTES];
+                var heights = ByteBuffer.wrap(heightBytes).asShortBuffer();
+                for (int i = 0; i < PER_REGION; ++i) {
                     if ((present[i >> 3] & 1 << (i & 7)) == 0) continue;
                     RawFlowTiles.Tile t = region.tiles[i];
                     out.write(t.dirX());
                     out.write(t.dirZ());
-                    for (short s : t.surfaceY()) {
-                        out.writeShort(s);
-                    }
+                    heights.put(0, t.surfaceY(), 0, RawFlowTiles.COLUMNS);
+                    out.write(heightBytes);
                 }
             }
-            Files.move(tmp, RawFlowTileStore.fileFor(rx, rz), StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            tmp = null;
             Constants.LOG.debug("Saved flow-tile region ({},{}): {} chunks with flow", rx, rz, count);
         }
         catch (IOException | RuntimeException e) {
+            region.dirty = true;
             Constants.LOG.debug("Could not save flow-tile region ({},{}): {}", rx, rz, e.toString());
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException failure) {
+                    Constants.LOG.debug("Could not clean up flow-tile file {}: {}", tmp, failure.toString());
+                }
+            }
         }
     }
 
@@ -177,7 +188,7 @@ public final class RawFlowTileStore {
         return false;
     }
 
-    public static void close() {
+    public static synchronized void close() {
         RawFlowTileStore.flush();
         REGIONS.clear();
         storeDir = null;

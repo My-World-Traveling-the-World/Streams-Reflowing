@@ -2,6 +2,7 @@ package dev.streamsreflowing.core;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.streamsreflowing.compat.streamscontrol.StreamsSamplerModeController;
 import dev.streamsreflowing.core.cache.NetworkStore;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateKey;
@@ -17,6 +18,36 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RiverEnginePlateRequestTest {
+    @Test void planPrewarmRepublishesEvictedLocalNetworksAndReleasesQueuedDemand() {
+        var key = new PlateKey(-7, 1);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), StreamsConfig.defaults());
+        for (boolean connect : new boolean[]{false, true}) {
+            var builds = new AtomicInteger();
+            try (var plates = new RiverPlateNetworks(connect, (plate, request) -> {
+                if (key.equals(plate)) builds.incrementAndGet();
+                return network;
+            }, (plate, bases) -> bases.apply(plate))) {
+                assertEquals(PlateSource.Result.BUILT, plates.prepare(key, PlateSource.PLAN_API));
+                // 排队入口不写调用线程的目标板槽位，模拟其他线程扩区挤掉共享缓存。
+                int capacity = StreamsSamplerModeController.desiredPlateCacheCapacity();
+                for (int i = 0; i < capacity; i++) {
+                    plates.request(new PlateKey(i, 1), Runnable::run, PlateSource.CHUNK_STEP).join();
+                }
+                assertFalse(plates.isReady(key));
+                var queue = new ArrayDeque<Runnable>();
+                var waiting = plates.request(key, queue::add, PlateSource.CHUNK_STEP);
+                assertFalse(waiting.isDone());
+                assertEquals(PlateSource.Result.SHARED, plates.prepare(key, PlateSource.PLAN_API));
+                assertTrue(plates.isReady(key), "API 预热成功时其他线程也应能读到该板");
+                assertSame(network, plates.peek(key));
+                assertTrue(waiting.isDone());
+                waiting.join();
+                queue.remove().run();
+                assertEquals(1, builds.get(), "已完成的本地河网可以重新发布，无需再建");
+            }
+        }
+    }
+
     @Test void startupListenerKeepsOceanPrechecksWithoutDispatchingHeightTasks() {
         var config = StreamsConfig.defaults(24, 1, 512, 48, 0);
         var checked = new AtomicInteger();

@@ -37,6 +37,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
@@ -148,6 +149,16 @@ public final class StreamsWorldgen {
         Map<ServerLevel, RiverEngine> map = a;
         synchronized (map) {
             return a.get(serverLevel);
+        }
+    }
+
+    /** 和卸载共用注册锁，防止迟到的外部规划请求在清理后重新创建引擎。 */
+    public static RiverEngine engineForPlan(WorldGenLevel level, BooleanSupplier active) {
+        synchronized (a) {
+            if (!active.getAsBoolean()) {
+                throw new IllegalStateException("河流计划所属世界已停止");
+            }
+            return engine(level);
         }
     }
 

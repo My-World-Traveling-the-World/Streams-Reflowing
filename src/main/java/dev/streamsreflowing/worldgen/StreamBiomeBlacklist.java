@@ -9,11 +9,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 
 public final class StreamBiomeBlacklist {
@@ -31,7 +33,39 @@ public final class StreamBiomeBlacklist {
     }
 
     public static boolean isBlocked(Holder<Biome> holder, SanctuaryAreas areas, int x, int z) {
-        if (areas.contains(x, z)) return true;
+        return areas.contains(x, z) || isBiomeBlocked(holder, areas);
+    }
+
+    /** 一次地物生成内复用噪声群系，巨构边界和配置仍按每列判定。 */
+    static final class ChunkChecks {
+        private final WorldGenLevel level;
+        private long[] cells;
+        private Holder<Biome>[] biomes;
+
+        ChunkChecks(WorldGenLevel level) {
+            this.level = level;
+        }
+
+        @SuppressWarnings("unchecked")
+        boolean isBlocked(SanctuaryAreas areas, int x, int y, int z) {
+            if (areas.contains(x, z)) return true;
+            // 空区块和整块受保护时不分配数组。每个水平群系格只保留最近一次查询的高度。
+            if (biomes == null) {
+                cells = new long[16];
+                biomes = (Holder<Biome>[]) new Holder<?>[16];
+            }
+            int qx = x >> 2, qy = y >> 2, qz = z >> 2;
+            int slot = (qx & 3) * 4 + (qz & 3);
+            long cell = BlockPos.asLong(qx, qy, qz);
+            if (biomes[slot] == null || cells[slot] != cell) {
+                biomes[slot] = level.getUncachedNoiseBiome(qx, qy, qz);
+                cells[slot] = cell;
+            }
+            return isBiomeBlocked(biomes[slot], areas);
+        }
+    }
+
+    private static boolean isBiomeBlocked(Holder<Biome> holder, SanctuaryAreas areas) {
         // 圈外列可能与圈内共用一个 4×4 群系格。仅替代有实际边界的那座巨构的内置标签，
         // 其他群系、另一座未接入的巨构和用户显式配置的全部黑名单仍然生效。
         if (holder.is(NO_STREAMS) && !hasExactBounds(holder, areas)) {

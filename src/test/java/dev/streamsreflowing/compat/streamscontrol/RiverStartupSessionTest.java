@@ -16,6 +16,105 @@ import static org.junit.jupiter.api.Assertions.*;
 class RiverStartupSessionTest {
     @AfterEach void clear() { StreamsStartupProgress.clear(); }
 
+    @Test void coldStartupBoundsBothQueuesAndAnEmptyBuildNeedsNoTasks() {
+        var session = session(new AtomicInteger());
+        session.enter();
+        var queue = new ArrayDeque<Runnable>();
+        var checked = new AtomicInteger();
+        session.beginCache(144, 7);
+        var probe = session.submitPlates(queue::add, 144, 7, slot -> {
+            assertEquals(checked.getAndIncrement(), slot);
+            session.cacheChecked(0);
+        });
+        assertEquals(7, queue.size());
+        while (!queue.isEmpty()) queue.remove().run();
+        probe.join();
+        assertEquals(144, StreamsStartupProgress.snapshot().checkedPlates());
+
+        session.progress(144, 0, 7);
+        var build = session.submitPlates(queue::add, 144, 7, slot ->
+                session.buildPlate(new PlateKey(slot, 0), () -> PlateSource.Result.BUILT));
+        assertEquals(7, queue.size());
+        while (!queue.isEmpty()) queue.remove().run();
+        build.join();
+        assertEquals(144, StreamsStartupProgress.snapshot().builtPlates());
+        assertEquals(0, StreamsStartupProgress.snapshot().activeWorkers());
+        session.submitPlates(queue::add, 0, 7, slot -> fail("全部就绪时无需建板")).join();
+        assertTrue(queue.isEmpty());
+        session.finish(true);
+    }
+
+    @Test void idleWorkerCanTakeAllRemainingPlatesWhileFirstBuildIsBlocked() throws Exception {
+        var session = session(new AtomicInteger());
+        session.enter();
+        session.progress(9, 0, 2);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var remaining = new CountDownLatch(8);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var build = session.submitPlates(pool, 9, 2, slot -> {
+                session.buildPlate(new PlateKey(slot, 0), () -> {
+                    if (slot == 0) {
+                        started.countDown();
+                        try {
+                            assertTrue(release.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            throw new AssertionError(e);
+                        }
+                    }
+                    return PlateSource.Result.BUILT;
+                });
+                remaining.countDown();
+            });
+            try {
+                assertTrue(started.await(3, TimeUnit.SECONDS));
+                assertTrue(remaining.await(3, TimeUnit.SECONDS));
+                assertFalse(build.isDone());
+                assertEquals(8, StreamsStartupProgress.snapshot().completedPlates());
+                assertEquals(new PlateKey(0, 0), StreamsStartupProgress.snapshot().slowestPlate());
+            } finally {
+                release.countDown();
+            }
+            build.get(3, TimeUnit.SECONDS);
+            assertEquals(9, StreamsStartupProgress.snapshot().completedPlates());
+        }
+        session.finish(true);
+    }
+
+    @Test void failedPlatesAreCountedWithoutStrandingLaterWorkOrPublishingReady() {
+        var session = session(new AtomicInteger());
+        session.enter();
+        session.progress(5, 0, 1);
+        var gate = new RiverStartupReadiness();
+        assertTrue(gate.begin());
+        var build = session.submitPlates(Runnable::run, 5, 1, slot ->
+                session.buildPlate(new PlateKey(slot, 0), () -> {
+                    if (slot == 1 || slot == 3) throw new IllegalStateException("故障板 " + slot);
+                    return PlateSource.Result.BUILT;
+                }));
+        gate.completeWhen(build.whenComplete((ignored, failure) -> session.finish(failure == null)));
+        assertEquals(RiverStartupReadiness.Outcome.FAILED, gate.publishIfReady(() -> fail("失败不能发布")));
+        assertTrue(gate.snapshot().reason().contains("故障板 1"));
+        var snapshot = StreamsStartupProgress.snapshot();
+        assertEquals(3, snapshot.completedPlates());
+        assertEquals(2, snapshot.failedPlates());
+        assertEquals(StreamsStartupProgress.Stage.FAILED, snapshot.stage());
+    }
+
+    @Test void closingDuringOnePlateStopsMoreClaimsAndCancelsQueuedWorkers() {
+        var queue = new ArrayDeque<Runnable>();
+        var session = session(new AtomicInteger());
+        session.enter();
+        var calls = new AtomicInteger();
+        var batch = session.submitPlates(queue::add, 3, 2, slot -> {
+            calls.incrementAndGet();
+            session.close();
+        });
+        while (!queue.isEmpty()) queue.remove().run();
+        assertTrue(batch.isCompletedExceptionally());
+        assertEquals(1, calls.get());
+    }
+
     @Test void lateOldCallbackCannotFinishOrAdvanceNewProgress() {
         var depth = new AtomicInteger();
         var old = session(depth);

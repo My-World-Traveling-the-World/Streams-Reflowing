@@ -16,10 +16,10 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileAttribute;
@@ -27,20 +27,24 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class FileNetworkStore
 implements NetworkStore {
     /** 生成行为版号也提供给水文消费者；文件布局版本单独维护。 */
     public static final long HYDROLOGY_REVISION = 0x43414C4942525631L;
-    private static final int a = 1397902897;
+    private static final int MAGIC = 1397902897;
     /**
      * 文件版本号。数字一变，上一版写出的所有 {@code r.<cx>.<cz>.srn} 都会在文件头校验处被拒收
      * 并按「未命中」重建。只有布局变化才升文件版本，生成行为另改水文版号。
      */
     private static final int b = 29;
-    private static final int c = 20000000;
-    private static final int d = 1000000;
-    private static final int e = 4000000;
+    private static final int MAX_SEGMENTS = 20_000_000;
+    private static final int MAX_LAKES = 1_000_000;
+    private static final int MAX_MASK_WORDS = 4_000_000;
+    private static final int HEADER_BYTES = 2 * Integer.BYTES + Long.BYTES;
+    private static final int SEGMENT_BYTES = 8 * Double.BYTES;
+    private static final int LAKE_HEADER_BYTES = 8 * Integer.BYTES;
     private final Path f;
     private final StreamsConfig g;
     private final long h;
@@ -54,7 +58,7 @@ implements NetworkStore {
      * 已确认存在可用缓存的 plate。load/save 双向维护；{@link #isStored} 只在未命中记忆时
      * 才去读 16 字节文件头，避免预热每块板都 stat 一次。
      */
-    private final ConcurrentHashMap<PlateKey, Boolean> storedKeys = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<PlateKey, AtomicBoolean> storedKeys = new ConcurrentHashMap<>();
     /** 首次遇到文件头不匹配时只告警一次，避免一次预热刷 144 行同样的日志。 */
     private volatile boolean mismatchReported;
 
@@ -73,73 +77,72 @@ implements NetworkStore {
         return this.h;
     }
 
-    /*
-     * Enabled aggressive block sorting
-     * Enabled unnecessary exception pruning
-     * Enabled aggressive exception aggregation
-     */
     @Override
     public RiverNetwork load(PlateKey plateKey) {
         Path path = this.f.resolve(FileNetworkStore.a(plateKey));
-        if (!Files.isRegularFile(path, new LinkOption[0])) {
+        AtomicBoolean known = this.storedKeys.get(plateKey);
+        if (!Files.isRegularFile(path)) {
+            if (known != null) known.set(false);
             return null;
         }
-        try (DataInputStream dataInputStream = new DataInputStream(new BufferedInputStream(Files.newInputStream(path, new OpenOption[0])));){
-            int n;
-            if (dataInputStream.readInt() != 1397902897 || dataInputStream.readInt() != b || dataInputStream.readLong() != this.h) {
-                // 版本号 / 世界种子 / plateScale / 采样步长 / 模组集任一不同：整份丢弃重算。
-                this.storedKeys.remove(plateKey);
+        // 保存成功会换掉标记，迟到的旧文件读取失败不能抹掉新文件的命中。
+        AtomicBoolean state = known != null ? known : this.storedKeys.computeIfAbsent(plateKey, ignored -> new AtomicBoolean());
+        RiverNetwork network = null;
+        try (FileChannel file = FileChannel.open(path);
+             DataInputStream in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(file)))) {
+            if (headerMatches(in)) {
+                network = readNetwork(plateKey, in, file.size());
+            } else {
                 this.reportMismatch(plateKey);
-                RiverNetwork riverNetwork = null;
-                return riverNetwork;
             }
-            int n2 = dataInputStream.readInt();
-            if (n2 < 0 || n2 > 20000000) {
-                RiverNetwork riverNetwork = null;
-                return riverNetwork;
-            }
-            ArrayList<RiverSegment> arrayList = new ArrayList<RiverSegment>(n2);
-            for (n = 0; n < n2; ++n) {
-                arrayList.add(new RiverSegment(dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble(), dataInputStream.readDouble()));
-            }
-            n = dataInputStream.readInt();
-            if (n < 0 || n > 1000000) {
-                RiverNetwork riverNetwork = null;
-                return riverNetwork;
-            }
-            ArrayList<Lake> arrayList2 = new ArrayList<Lake>(n);
-            for (int i = 0; i < n; ++i) {
-                long[] lArray;
-                int n3 = dataInputStream.readInt();
-                int n4 = dataInputStream.readInt();
-                int n5 = dataInputStream.readInt();
-                int n6 = dataInputStream.readInt();
-                int n7 = dataInputStream.readInt();
-                int n8 = dataInputStream.readInt();
-                int n9 = dataInputStream.readInt();
-                int n10 = dataInputStream.readInt();
-                if (n10 < 0 || n10 > 4000000) {
-                    return null;
-                }
-                lArray = new long[n10];
-                for (int j = 0; j < n10; ++j) {
-                    lArray[j] = dataInputStream.readLong();
-                }
-                arrayList2.add(new Lake(n3, n4, n5, n6, n7, n8, n9, lArray));
-            }
-            RiverNetwork riverNetwork = NetworkTracer.assemble(plateKey, arrayList, arrayList2, this.g);
-            NetworkTracer.dumpLoadedSegments(plateKey, arrayList, arrayList2);
-            this.storedKeys.put(plateKey, Boolean.TRUE);
-            Constants.LOG.debug("Loaded river region {} from cache ({} segments, {} lakes)", plateKey, n2, n);
-            RiverNetwork riverNetwork2 = riverNetwork;
-            return riverNetwork2;
+        } catch (IOException | RuntimeException exception) {
+            Constants.LOG.warn("Failed to read cached river region {} ({}); rebuilding", plateKey, exception.toString());
         }
-        catch (IOException | RuntimeException exception) {
-            // 截断/损坏：这一份不能再算「有缓存」，否则预热会把它记成已就绪。
-            this.storedKeys.remove(plateKey);
-            Constants.LOG.warn("Failed to read cached river region {} ({}); rebuilding", (Object)plateKey, (Object)exception.toString());
-            return null;
+        state.set(network != null);
+        return network;
+    }
+
+    private RiverNetwork readNetwork(PlateKey key, DataInputStream in, long fileBytes) throws IOException {
+        // 先扣除两项计数及全部定长记录，剩余字节只允许用于湖掩码。分配前校验同一打开文件的长度。
+        int segmentCount = in.readInt();
+        long remaining = fileBytes - HEADER_BYTES - 2 * Integer.BYTES - (long) segmentCount * SEGMENT_BYTES;
+        if (segmentCount < 0 || segmentCount > MAX_SEGMENTS || remaining < 0) return null;
+        var segments = new ArrayList<RiverSegment>(segmentCount);
+        for (int i = 0; i < segmentCount; i++) {
+            segments.add(new RiverSegment(readFinite(in), readFinite(in), readFinite(in), readFinite(in),
+                    readFinite(in), readFinite(in), readFinite(in), readFinite(in)));
         }
+        int lakeCount = in.readInt();
+        remaining -= (long) lakeCount * LAKE_HEADER_BYTES;
+        if (lakeCount < 0 || lakeCount > MAX_LAKES || remaining < 0) return null;
+        var lakes = new ArrayList<Lake>(lakeCount);
+        for (int i = 0; i < lakeCount; i++) {
+            int level = in.readInt();
+            int depth = in.readInt();
+            int spacing = in.readInt();
+            int minX = in.readInt();
+            int minZ = in.readInt();
+            int width = in.readInt();
+            int height = in.readInt();
+            int words = in.readInt();
+            remaining -= (long) words * Long.BYTES;
+            if (spacing <= 0 || width <= 0 || height <= 0 || words > MAX_MASK_WORDS || remaining < 0
+                    || words != ((long) width * height + 63) / Long.SIZE) return null;
+            long[] mask = new long[words];
+            for (int j = 0; j < words; j++) mask[j] = in.readLong();
+            lakes.add(new Lake(level, depth, spacing, minX, minZ, width, height, mask));
+        }
+        if (remaining != 0) return null;
+        RiverNetwork network = NetworkTracer.assemble(key, segments, lakes, this.g);
+        NetworkTracer.dumpLoadedSegments(key, segments, lakes);
+        Constants.LOG.debug("Loaded river region {} from cache ({} segments, {} lakes)", key, segmentCount, lakeCount);
+        return network;
+    }
+
+    private static double readFinite(DataInputStream in) throws IOException {
+        double value = in.readDouble();
+        if (!Double.isFinite(value)) throw new IOException("Non-finite river segment");
+        return value;
     }
 
     @Override
@@ -152,7 +155,7 @@ implements NetworkStore {
             temporary = Files.createTempFile(this.f, FileNetworkStore.a(plateKey) + ".", ".tmp");
             List<RiverSegment> list = riverNetwork.segments();
             try (DataOutputStream dataOutputStream = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temporary)));){
-                dataOutputStream.writeInt(1397902897);
+                dataOutputStream.writeInt(MAGIC);
                 dataOutputStream.writeInt(b);
                 dataOutputStream.writeLong(this.h);
                 dataOutputStream.writeInt(list.size());
@@ -191,7 +194,7 @@ implements NetworkStore {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
             temporary = null;
-            this.storedKeys.put(plateKey, Boolean.TRUE);
+            this.storedKeys.put(plateKey, new AtomicBoolean(true));
         }
         catch (IOException | RuntimeException exception) {
             Constants.LOG.warn("Failed to persist river region {} ({})", (Object)plateKey, (Object)exception.toString());
@@ -211,30 +214,25 @@ implements NetworkStore {
      */
     @Override
     public boolean isStored(PlateKey plateKey) {
-        Boolean known = this.storedKeys.get(plateKey);
-        if (known != null) {
-            return known.booleanValue();
-        }
-        boolean stored = this.headerMatches(plateKey);
-        this.storedKeys.put(plateKey, stored);
-        return stored;
+        return this.storedKeys.computeIfAbsent(plateKey, key -> new AtomicBoolean(headerMatches(key))).get();
     }
 
     /** 文件头是否与本次会话的镜像口径一致：magic、版本号、指纹（种子/配置/模组集）。 */
     private boolean headerMatches(PlateKey plateKey) {
         Path path = this.f.resolve(FileNetworkStore.a(plateKey));
-        if (!Files.isRegularFile(path, new LinkOption[0])) {
+        if (!Files.isRegularFile(path)) {
             return false;
         }
-        try (DataInputStream dataInputStream = new DataInputStream(
-                new BufferedInputStream(Files.newInputStream(path, new OpenOption[0])))) {
-            return dataInputStream.readInt() == 1397902897
-                    && dataInputStream.readInt() == b
-                    && dataInputStream.readLong() == this.h;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(path), HEADER_BYTES))) {
+            return headerMatches(in);
         } catch (IOException | RuntimeException exception) {
             // 截断/损坏：安全降级为未命中，绝不向外抛。
             return false;
         }
+    }
+
+    private boolean headerMatches(DataInputStream in) throws IOException {
+        return in.readInt() == MAGIC && in.readInt() == b && in.readLong() == this.h;
     }
 
     private void reportMismatch(PlateKey plateKey) {

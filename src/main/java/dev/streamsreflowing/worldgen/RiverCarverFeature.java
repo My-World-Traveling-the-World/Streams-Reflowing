@@ -11,6 +11,7 @@ import dev.streamsreflowing.core.math.Hashing;
 import dev.streamsreflowing.core.river.Lake;
 import dev.streamsreflowing.flow.FlowTrace;
 import dev.streamsreflowing.flow.RawFlowTiles;
+import dev.streamsreflowing.flow.StreamFlowGrid;
 import dev.streamsreflowing.platform.Services;
 import dev.streamsreflowing.worldgen.ChunkPlanCache;
 import dev.streamsreflowing.worldgen.RiverFlowFields;
@@ -245,14 +246,7 @@ extends Feature<NoneFeatureConfiguration> {
         int[] nArray = new int[256];
         BlockState[] blockStateArray = new BlockState[256];
         BlockState[] blockStateArray2 = new BlockState[256];
-        for (int i = 0; i < 16; ++i) {
-            for (int j = 0; j < 16; ++j) {
-                int n21;
-                nArray[i * 16 + j] = n21 = worldGenLevel.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, n16 + i, n17 + j) - 1;
-                blockStateArray[i * 16 + j] = RiverCarverFeature.a(worldGenLevel, n16 + i, n17 + j, n21, n18);
-                blockStateArray2[i * 16 + j] = RiverCarverFeature.a(worldGenLevel, n16 + i, n17 + j, n21);
-            }
-        }
+        sampleGround(worldGenLevel, n16, n17, n18, nArray, blockStateArray, blockStateArray2);
         int[] nArray2 = new int[256];
         A.get().clear();
         int[] nArray3 = new int[256];
@@ -456,6 +450,7 @@ extends Feature<NoneFeatureConfiguration> {
             }
         }
         System.arraycopy(nArray13, 0, nArray8, 0, nArray8.length);
+        var biomeChecks = new StreamBiomeBlacklist.ChunkChecks(worldGenLevel);
         for (n10 = 0; n10 < 16; ++n10) {
             for (int i = 0; i < 16; ++i) {
                 BlockPos blockPos;
@@ -487,9 +482,7 @@ extends Feature<NoneFeatureConfiguration> {
                 n8 = n17 + i;
                 n7 = nArray[n10 * 16 + i];
                 mutableBlockPos.set(n49, n7, n8);
-                if (riverEngine.inSanctuary(n49, n8)) continue;
-                if (StreamBiomeBlacklist.isBlocked(worldGenLevel.getUncachedNoiseBiome(n49 >> 2, n7 >> 2, n8 >> 2),
-                        riverEngine.sanctuaries(), n49, n8)) continue;
+                if (biomeChecks.isBlocked(riverEngine.sanctuaries(), n49, n7, n8)) continue;
                 n6 = 0;
                 n5 = nArray6[n10 * 16 + i];
                 if (n5 != Integer.MIN_VALUE) {
@@ -601,7 +594,8 @@ extends Feature<NoneFeatureConfiguration> {
                             n2 = Integer.MIN_VALUE;
                             for (n58 = n56 - 1; n58 >= Math.max(n18, n56 - 24); --n58) {
                                 mutableBlockPos.set(n49, n58, n8);
-                                if (worldGenLevel.getBlockState(mutableBlockPos).isAir() || !worldGenLevel.getBlockState(mutableBlockPos).getFluidState().isEmpty()) continue;
+                                BlockState floor = worldGenLevel.getBlockState(mutableBlockPos);
+                                if (floor.isAir() || !floor.getFluidState().isEmpty()) continue;
                                 n2 = n58;
                                 break;
                             }
@@ -714,7 +708,8 @@ extends Feature<NoneFeatureConfiguration> {
                     if (columnPlan5.source() && n7 - 1 > n18) {
                         n46 = RiverCarverFeature.a(n49, n8, "source recess", n46, Math.min(n46, n7 - 1));
                     }
-                    if ((n45 = RiverCarverFeature.a(riverEngine, worldGenLevel, columnPlan5, n49, n8, n7, RiverCarverFeature.nearbyLakeLevel(riverEngine, n49, n8, n18, n19), n20, n18, n19, d8)) != Integer.MIN_VALUE) {
+                    int channelLake = nearbyChannelLakeLevel(riverEngine, n49, n8, n18, n19, columnPlan5.distToOutlet());
+                    if ((n45 = RiverCarverFeature.a(riverEngine, worldGenLevel, columnPlan5, n49, n8, n7, channelLake, n20, n18, n19, d8)) != Integer.MIN_VALUE) {
                         n46 = RiverCarverFeature.a(n49, n8, "lake level-out (" + n45 + ")", n46, Mth.clamp(Math.max(n46, n45), n18, n19));
                     }
                     if (object2 != null && ((Lake)object2).level() >= n46 && n7 < ((Lake)object2).level()) {
@@ -1140,10 +1135,7 @@ extends Feature<NoneFeatureConfiguration> {
                     if (blockState19.isAir() || blockState19.getFluidState().isEmpty() && n3 <= n6 + 1) continue;
                     worldGenLevel.setBlock(mutableBlockPos, blockState2, 2);
                 }
-                mutableBlockPos.set(n93, n6, n92);
-                if (worldGenLevel.getBlockState(mutableBlockPos).isAir() && RiverCarverFeature.d(worldGenLevel, mutableBlockPos, n93, n6, n92, n18)) {
-                    worldGenLevel.setBlock(mutableBlockPos, blockState, 2);
-                }
+                fillLoweredSurface(worldGenLevel, mutableBlockPos, n93, n6, n92, n18, blockState);
                 bl2 = true;
             }
         }
@@ -1167,11 +1159,11 @@ extends Feature<NoneFeatureConfiguration> {
             }
         }
         ChunkPlanCache.put(riverEngine, n16, n17, columnPlanArray);
-        RiverCarverFeature.a(n16, n17, columnPlanArray);
+        cacheCarvedFlow(riverEngine, n16, n17, columnPlanArray);
         return bl2;
     }
 
-    private static void a(int n, int n2, ColumnPlan[] columnPlanArray) {
+    static void cacheCarvedFlow(RiverEngine engine, int minX, int minZ, ColumnPlan[] columnPlanArray) {
         try {
             byte[] byArray = new byte[256];
             byte[] byArray2 = new byte[256];
@@ -1188,8 +1180,8 @@ extends Feature<NoneFeatureConfiguration> {
                 int n3 = columnPlan.waterSurfaceY();
                 sArray[i] = (short)(n3 < Short.MIN_VALUE || n3 > Short.MAX_VALUE ? Short.MIN_VALUE : (short)n3);
             }
-            RawFlowTiles.put(n >> 4, n2 >> 4, new RawFlowTiles.Tile(byArray, byArray2, sArray));
-            FlowTrace.tilesFromCarve.incrementAndGet();
+            StreamFlowGrid.publishCarvedTile(engine, minX >> 4, minZ >> 4,
+                    new RawFlowTiles.Tile(byArray, byArray2, sArray));
         }
         catch (RuntimeException runtimeException) {
             // empty catch block
@@ -2389,12 +2381,17 @@ extends Feature<NoneFeatureConfiguration> {
     }
 
     private static int a(RiverEngine riverEngine, WorldGenLevel worldGenLevel, ColumnPlan columnPlan, int n, int n2, int n3, int n4, int n5, int n6, int n7, double d) {
-        if (n4 == Integer.MIN_VALUE || columnPlan.distToOutlet() > 24.0) {
+        if (n4 == Integer.MIN_VALUE) {
             return Integer.MIN_VALUE;
         }
         int n8 = RiverCarverFeature.a(riverEngine, worldGenLevel, n, n2, columnPlan, n5, n6, n7, d);
         int n9 = Math.min(Math.min(n4, n8), n3);
         return (n9 = Math.min(n9, columnPlan.waterSurfaceY() + 4)) > columnPlan.waterSurfaceY() ? n9 : Integer.MIN_VALUE;
+    }
+
+    // 仅河槽的调平受河口距离限制。岸坡还需要远处湖面的结果判断切岸。
+    static int nearbyChannelLakeLevel(RiverEngine engine, int x, int z, int minY, int maxY, double outletDistance) {
+        return outletDistance > 24.0 ? Integer.MIN_VALUE : nearbyLakeLevel(engine, x, z, minY, maxY);
     }
 
     public static int nearbyLakeLevel(RiverEngine riverEngine, int n, int n2, int n3, int n4) {
@@ -2468,6 +2465,15 @@ extends Feature<NoneFeatureConfiguration> {
         return worldGenLevel.getBlockState(mutableBlockPos.set(n + 1, n2, n3)).isAir() && worldGenLevel.getBlockState(mutableBlockPos.set(n - 1, n2, n3)).isAir() && worldGenLevel.getBlockState(mutableBlockPos.set(n, n2, n3 + 1)).isAir() && worldGenLevel.getBlockState(mutableBlockPos.set(n, n2, n3 - 1)).isAir();
     }
 
+    static void fillLoweredSurface(WorldGenLevel level, BlockPos.MutableBlockPos cursor,
+                                   int x, int y, int z, int minY, BlockState water) {
+        if (!level.getBlockState(cursor.set(x, y, z)).isAir()) return;
+        // 支撑探测会把游标移到下方或邻列，落水前必须回到已通过保护检查的河槽列。
+        if (RiverCarverFeature.d(level, cursor, x, y, z, minY)) {
+            level.setBlock(cursor.set(x, y, z), water, 2);
+        }
+    }
+
     private static boolean d(WorldGenLevel worldGenLevel, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, int n3, int n4) {
         BlockState blockState;
         if (n2 - 1 >= n4 && !(blockState = worldGenLevel.getBlockState(mutableBlockPos.set(n, n2 - 1, n3))).isAir() && blockState.getFluidState().isEmpty()) {
@@ -2523,15 +2529,40 @@ extends Feature<NoneFeatureConfiguration> {
         return blockState;
     }
 
+    static void sampleGround(WorldGenLevel level, int minX, int minZ, int minY,
+                             int[] heights, BlockState[] fill, BlockState[] surface) {
+        var cursor = new BlockPos.MutableBlockPos();
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                int x = minX + dx;
+                int z = minZ + dz;
+                int index = dx * 16 + dz;
+                int y = level.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z) - 1;
+                heights[index] = y;
+                BlockState top = level.getBlockState(cursor.set(x, y, z));
+                BlockState below = y > minY ? level.getBlockState(cursor.set(x, y - 1, z)) : top;
+                fill[index] = fillMaterial(top, below);
+                surface[index] = surfaceMaterial(top);
+            }
+        }
+    }
+
+    private static BlockState surfaceMaterial(BlockState top) {
+        return top.isAir() || !top.getFluidState().isEmpty() || !top.canOcclude() ? null : top;
+    }
+
+    private static BlockState fillMaterial(BlockState top, BlockState below) {
+        return below.isAir() || !below.getFluidState().isEmpty() ? top : below;
+    }
+
     private static BlockState a(WorldGenLevel worldGenLevel, int n, int n2, int n3) {
-        BlockState blockState = worldGenLevel.getBlockState(new BlockPos(n, n3, n2));
-        return blockState.isAir() || !blockState.getFluidState().isEmpty() || !blockState.canOcclude() ? null : blockState;
+        return surfaceMaterial(worldGenLevel.getBlockState(new BlockPos(n, n3, n2)));
     }
 
     private static BlockState a(WorldGenLevel worldGenLevel, int n, int n2, int n3, int n4) {
         BlockState blockState = worldGenLevel.getBlockState(new BlockPos(n, n3, n2));
         BlockState blockState2 = n3 - 1 >= n4 ? worldGenLevel.getBlockState(new BlockPos(n, n3 - 1, n2)) : blockState;
-        return blockState2.isAir() || !blockState2.getFluidState().isEmpty() ? blockState : blockState2;
+        return fillMaterial(blockState, blockState2);
     }
 
     private static int a(WorldGenLevel worldGenLevel, RiverEngine riverEngine, BlockPos.MutableBlockPos mutableBlockPos, int n, int n2, ColumnPlan columnPlan, int n3, int n4, int n5, int[] nArray) {

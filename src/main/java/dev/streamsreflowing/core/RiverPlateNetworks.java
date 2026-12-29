@@ -66,7 +66,10 @@ final class RiverPlateNetworks implements AutoCloseable {
 
     private RiverNetwork baseFor(PlateKey key, Request request) {
         Object[] slots = openSlots();
-        if (key.equals(slots[16])) return (RiverNetwork) slots[17];
+        if (key.equals(slots[16])) {
+            var memo = (RiverNetwork) slots[17];
+            if (request == null || connect || sharePreparedMemo(base, key, memo)) return memo;
+        }
         RiverNetwork network = base.get(key, () -> loadOrBuildBase(key, owner(key, request)),
                 () -> buildBase.apply(key, new Request(key, PlateSource.TIMEOUT_FALLBACK)));
         slots[16] = key;
@@ -88,12 +91,20 @@ final class RiverPlateNetworks implements AutoCloseable {
         if (!connect) return baseFor(key, request);
         Object[] slots = openSlots();
         int index = (key.hashCode() * 0x9E3779B1 >>> 29) << 1;
-        if (key.equals(slots[index])) return (RiverNetwork) slots[index + 1];
+        if (key.equals(slots[index])) {
+            var memo = (RiverNetwork) slots[index + 1];
+            if (request == null || sharePreparedMemo(connected, key, memo)) return memo;
+        }
         RiverNetwork network = connected.get(key, () -> connect(key, owner(key, request)),
                 () -> connect(key, new Request(key, PlateSource.TIMEOUT_FALLBACK)));
         slots[index] = key;
         slots[index + 1] = network;
         return network;
+    }
+
+    /** 预热必须把目标板交给共享缓存。若已有构建者，回到 get 等待它发布。 */
+    private static boolean sharePreparedMemo(PlateRiverCache cache, PlateKey key, RiverNetwork memo) {
+        return cache.isReady(key) || cache.restoreIfIdle(key, memo);
     }
 
     /** 异步认领后直接构建；再调 networkFor 会等待自己的认领。 */

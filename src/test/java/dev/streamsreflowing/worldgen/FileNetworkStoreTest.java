@@ -129,11 +129,47 @@ class FileNetworkStoreTest {
         FileNetworkStore bodyTruncated = new FileNetworkStore(dir, SEED, config, MOD_SET);
         assertTrue(bodyTruncated.isStored(key), "文件头完好时 isStored 只看头部");
         assertNull(bodyTruncated.load(key), "正文截断时 load 必须返回 null");
+        assertFalse(bodyTruncated.isStored(key), "确认正文损坏后不能再用同一文件头报命中");
 
         RiverEngine engine = new RiverEngine(SEED, config, neverSamples(), (x, y, z) -> 1.0D);
         engine.setNetworkStore(bodyTruncated);
         assertEquals(RiverEngine.PLATE_MISSING, engine.plateCacheState(key));
         assertFalse(engine.isPlateReady(key));
+    }
+
+    @Test
+    void invalidLengthsAndLakeGeometryAreRejectedUntilRebuilt() throws IOException {
+        var config = StreamsConfig.defaults();
+        var key = new PlateKey(-2, 5);
+        var store = new FileNetworkStore(dir, SEED, config, MOD_SET);
+        var network = sampleNetwork(key, config);
+        store.save(key, network);
+        Path file = onlyPlateFile();
+        byte[] original = Files.readAllBytes(file);
+        int segmentCount = 16;
+        int lakeCount = segmentCount + Integer.BYTES + network.segmentCount() * 8 * Double.BYTES;
+        int lake = lakeCount + Integer.BYTES;
+        int[][] corruptions = {
+                {segmentCount + Integer.BYTES + 2 * Double.BYTES, 0x7ff80000}, // 首段水位为 NaN
+                {lake + 2 * Integer.BYTES, 0}, // 间距为零使 Lake.covers 除零
+                {lake + 5 * Integer.BYTES, 65}, // 掩码只有一字，存不下 65 格
+                {lake + 7 * Integer.BYTES, 0},
+                {lakeCount, 0}, // 正文仍有一座湖
+                {segmentCount, -1},
+                {segmentCount, 20_000_000},
+                {lakeCount, 1_000_000},
+                {lake + 7 * Integer.BYTES, 4_000_000}
+        };
+        for (int[] corruption : corruptions) {
+            byte[] damaged = original.clone();
+            ByteBuffer.wrap(damaged).putInt(corruption[0], corruption[1]);
+            Files.write(file, damaged);
+            assertNull(store.load(key), "损坏字段偏移 " + corruption[0]);
+            assertFalse(store.isStored(key), "坏数据必须取消之前记住的命中");
+            store.save(key, network);
+            assertTrue(store.isStored(key), "重新写入后恢复命中");
+            assertSameNetwork(network, store.load(key));
+        }
     }
 
     @Test

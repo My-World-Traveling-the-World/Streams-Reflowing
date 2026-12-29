@@ -6,8 +6,10 @@ import dev.streamsreflowing.core.plate.PlateSource;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 /** 每轮拥有启动任务和模式租约；停止只撤销自己的工作，不能清理下个世界的进度。 */
@@ -88,6 +90,36 @@ final class RiverStartupSession {
         if (closed || finished) return;
         completed = ready;
         StreamsStartupProgress.begin(this, total, ready, workers);
+    }
+
+    /** 每阶段只排入工人数个任务，空闲工人按原先的板块顺序继续领取。 */
+    CompletableFuture<Void> submitPlates(Executor executor, int count, int workers, IntConsumer work) {
+        if (workers <= 0) throw new IllegalArgumentException("河流预热工人数必须为正数");
+        class Batch implements Runnable {
+            private int next;
+
+            @Override public void run() {
+                Throwable firstFailure = null;
+                while (true) {
+                    int slot;
+                    synchronized (RiverStartupSession.this) {
+                        if (closed || finished || next >= count) break;
+                        slot = next++;
+                    }
+                    try {
+                        work.accept(slot);
+                    } catch (RuntimeException | LinkageError failure) {
+                        // 一块板失败仍要结算其余板块，最后由整轮结果门阻止发布。
+                        if (firstFailure == null) firstFailure = failure;
+                    }
+                }
+                if (firstFailure != null) throw new CompletionException(firstFailure);
+            }
+        }
+        var batch = new Batch();
+        var jobs = new CompletableFuture<?>[Math.min(count, workers)];
+        for (int i = 0; i < jobs.length; i++) jobs[i] = submit(executor, batch);
+        return CompletableFuture.allOf(jobs);
     }
 
     synchronized CompletableFuture<Void> submit(Executor executor, Runnable body) {
