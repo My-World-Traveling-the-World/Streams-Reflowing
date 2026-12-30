@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.LongAdder;
 final class SingleLevelSamples implements TerrainSampler {
     private static final int MAX_LINES = 12;
     private static final int MAX_STEPS = 8;
+    private static final int STEPS_PER_ROUND = MAX_LINES * MAX_STEPS;
+    private static final int BASE_ROUNDS = 3;
     private static final int WIDE_FRONT = 32;
     private static final int MAX_BLOCKED = 256;
     private final TerrainSampler terrain;
@@ -23,6 +25,7 @@ final class SingleLevelSamples implements TerrainSampler {
     private int peakTargets;
     private boolean borderReached;
     private int probeRounds;
+    private int remainingSteps = BASE_ROUNDS * STEPS_PER_ROUND;
     private int nextProbe;
     private long firstClaim, queuedNanos, runNanos;
     private volatile boolean escaped;
@@ -58,11 +61,13 @@ final class SingleLevelSamples implements TerrainSampler {
     boolean leaks(List<Integer> frontier, int targets, boolean[] visited, FineLakeRefiner.Window window, int level) {
         waves++;
         peakTargets = Math.max(peakTargets, targets);
-        // 大片水面每推进一圈就要重算几十到几百条边。把同样的探测额度换成更长的出界路径。
-        if (waves < nextProbe || probeRounds >= 3 || targets < 4) return false;
+        if (waves < nextProbe || targets < 4) return false;
         boolean wide = waves > MAX_STEPS && targets >= WIDE_FRONT;
+        // 宽岸遇脊早停后可把剩余步数留给后续水面。每批按整条路径预留，合并后只扣实际尝试的步数。
+        if (!wide && probeRounds >= BASE_ROUNDS) return false;
         int steps = wide ? MAX_STEPS * 2 : MAX_STEPS;
-        int limit = Math.min(MAX_LINES * MAX_STEPS / steps, targets / 4);
+        int limit = Math.min(Math.min(remainingSteps, STEPS_PER_ROUND) / steps, targets / 4);
+        if (limit == 0) return false;
         int left = window.width(), right = -1, top = window.height(), bottom = -1;
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
@@ -71,14 +76,15 @@ final class SingleLevelSamples implements TerrainSampler {
             top = Math.min(top, row);
             bottom = Math.max(bottom, row);
         }
-        // 每个方向先选一条，避免同一侧连续的高岸占掉全部额度。单线仍按原岸序。
+        // 宽岸突出的干堤旁可能有退后一格的水道。每个方向仍先选一条，窄岸保留原岸序。
+        int inset = wide ? 1 : 0;
         var probes = new Probes(limit, steps, window);
         for (int cell : frontier) {
             int col = cell % window.width(), row = cell / window.width();
-            if (col == left && !visited[cell - 1]) probes.offer(col, row, -1, 0);
-            if (col == right && !visited[cell + 1]) probes.offer(col, row, 1, 0);
-            if (row == top && !visited[cell - window.width()]) probes.offer(col, row, 0, -1);
-            if (row == bottom && !visited[cell + window.width()]) probes.offer(col, row, 0, 1);
+            if (col <= left + inset && !visited[cell - 1]) probes.offer(col, row, -1, 0);
+            if (col >= right - inset && !visited[cell + 1]) probes.offer(col, row, 1, 0);
+            if (row <= top + inset && !visited[cell - window.width()]) probes.offer(col, row, 0, -1);
+            if (row >= bottom - inset && !visited[cell + window.width()]) probes.offer(col, row, 0, 1);
             if (probes.full()) break;
         }
         var paths = probes.paths;
@@ -90,6 +96,7 @@ final class SingleLevelSamples implements TerrainSampler {
         // 工作线程各写自己的短路径，整批结束后归并，每轮至多另留 288 列。
         if (known == null) known = new ColumnCache(3 * steps * paths.size() * 2);
         for (Path path : paths) {
+            remainingSteps -= path.attempted;
             for (int i = 0; i < path.size; i++) known.put(path.keys[i], path.heights[i]);
         }
         return false;
@@ -130,6 +137,7 @@ final class SingleLevelSamples implements TerrainSampler {
         private final long[] keys;
         private final double[] heights;
         private int size;
+        private int attempted;
 
         Path(int col, int row, int dx, int dz, int steps) {
             this.col = col;
@@ -145,6 +153,7 @@ final class SingleLevelSamples implements TerrainSampler {
             for (int step = 1; step <= steps; step++) {
                 int nextCol = col + step * dx, nextRow = row + step * dz;
                 if (visited[nextRow * window.width() + nextCol]) return;
+                attempted = step;
                 int x = window.minX() + 3 * nextCol, z = window.minZ() + 3 * nextRow;
                 if (!wet(x, z, level) || !wet(x - 2 * dx, z - 2 * dz, level)
                         || !wet(x - dx, z - dz, level)) return;

@@ -278,6 +278,54 @@ class FineLakeRefinerTest {
         }
     }
 
+    @Test void wideFloodChecksTheRecessedOutletAndPreservesASealedLake() {
+        var grid = grid((x, z) -> 42);
+        grid.overrideHeight(grid.idx(grid.nx / 2, grid.nz / 2), 40);
+        var pool = cells(grid, 96, 96, 31);
+        for (boolean ridge : List.of(false, true)) {
+            // 第九圈西岸到达 x=66，唯一出口在退后一格的 (69,87)。x=47 是两目标之间的细脊。
+            TerrainSampler terrain = (x, z) -> {
+                if (x < 66 && z != 87 || x > 144 || z < 48 || z > 144) return 70;
+                return ridge && x == 47 ? 60 : 42;
+            };
+            var before = new CachingTerrainSampler(terrain, 262144);
+            var after = new CachingTerrainSampler(terrain, 262144);
+            var counts = new LakeLevelTrials.Counts();
+            double[] expectedStats = new double[2], actualStats = new double[2];
+            Lake expected = FineLakeRefiner.refine(pool, 60, before, grid, DOMAIN, 0,
+                    expectedStats, new TouchedCellMask(grid.size()), new long[8]);
+            Lake actual = FineLakeRefiner.refineSingleLevel(pool, 60, after, grid, DOMAIN, 0,
+                    actualStats, new TouchedCellMask(grid.size()), new long[8], counts);
+            compareLake(expected, actual);
+            if (ridge) {
+                assertNotNull(expected);
+                assertArrayEquals(expectedStats, actualStats);
+                assertEquals(0, counts.earlyLeaks);
+            } else {
+                assertNull(expected);
+                assertEquals(1, counts.earlyLeaks);
+                assertEquals(9, counts.waves);
+                assertTrue(after.stats().computations() < before.stats().computations());
+            }
+        }
+    }
+
+    @Test void wideShoreReusesUnspentStepsAndChargesUncacheableFailures() {
+        var window = new FineLakeRefiner.Window(64, 64, 41, 41, DOMAIN, 0);
+        var visited = new boolean[41 * 41];
+        var front = new ArrayList<Integer>();
+        for (int row = 11; row < 30; row++) front.add(row * 41 + 12);
+        for (int cell : front) visited[cell] = true;
+        var samples = new SingleLevelSamples((x, z) -> Double.NaN);
+        for (int wave = 0; wave < 600; wave++) {
+            assertFalse(samples.leaks(front, 40, visited, window, 60));
+        }
+        var counts = new LakeLevelTrials.Counts();
+        samples.report(counts);
+        assertTrue(counts.probeRounds > 3);
+        assertTrue(counts.groundRequests <= 3 * 96, "每条探线首步即停，仍需扣一步");
+    }
+
     @Test void narrowOutletNeedsAllThreeColumnsBeforeEarlyExit() {
         // 单格宽的低地只有四个前沿目标。中间一格有脊时必须退回常规洪泛。
         var window = new FineLakeRefiner.Window(64, 64, 17, 17, DOMAIN, 0);

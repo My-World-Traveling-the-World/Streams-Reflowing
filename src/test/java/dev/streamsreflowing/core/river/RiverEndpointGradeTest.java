@@ -1,13 +1,70 @@
 package dev.streamsreflowing.core.river;
 
+import dev.streamsreflowing.core.config.StreamsConfig;
+import dev.streamsreflowing.core.terrain.TerrainSampler;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 相同 XZ 两半的端点保留各自标高，原生长键索引不能合并哈希碰撞或丢失填方下界。 */
 class RiverEndpointGradeTest {
+    @Test void lowestReachableChannelAvoidsHigherBankSamples() {
+        var reads = new AtomicInteger();
+        TerrainSampler terrain = (x, z) -> {
+            reads.incrementAndGet();
+            return 80;
+        };
+        // 两条外岸分别投影在 Z=8、12，最低者只需检查 Z=3、6、9。
+        assertEquals(80, capture(terrain, Integer.MIN_VALUE, channel(8, 90), channel(12, 80)));
+        assertEquals(3, reads.get());
+        reads.set(0);
+        assertEquals(70, capture(terrain, Integer.MIN_VALUE, channel(8, 90), channel(2, 70)));
+        assertEquals(100, capture(terrain, 100, channel(8, 90), channel(12, 80)));
+        assertEquals(0, reads.get());
+    }
+
+    @Test void ridgeThresholdAndNonFiniteValuesKeepOriginalGradeDecisions() {
+        var high = channel(8, 90);
+        var low = channel(12, 80);
+        assertEquals(90, capture((x, z) -> z == 9 ? 105 : 80, Integer.MIN_VALUE, high, low));
+        assertEquals(88, capture((x, z) -> 80, 88, high, low));
+        // 后列 NaN 会改变三列最大值，第一列到达阻挡高度时仍须查完。
+        assertEquals(80, capture((x, z) -> z == 3 ? 105 : z == 9 ? Double.NaN : 80,
+                Integer.MIN_VALUE, high, low));
+        var invalid = channel(12, Double.NaN);
+        assertEquals(100, capture((x, z) -> 80, Integer.MIN_VALUE, high, invalid));
+        assertEquals(90, capture((x, z) -> 80, Integer.MIN_VALUE, invalid, high));
+    }
+
+    @Test void nextRoundReusesTerrainButReadsTheNewGrade() {
+        var reads = new AtomicInteger();
+        var segments = new ArrayList<>(List.of(channel(0, 100), channel(8, 90)));
+        var capture = new RiverGradeCapture(segments, StreamsConfig.defaults(8, 1, 384, 0, 0), (x, z) -> {
+            reads.incrementAndGet();
+            return 80;
+        });
+        int[] floors = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+        assertEquals(90, capture.sample(floors)[0]);
+        segments.set(1, channel(8, 85));
+        assertEquals(85, capture.sample(floors)[0]);
+        assertEquals(3, reads.get());
+    }
+
+    private static RiverSegment channel(int z, double y) {
+        return new RiverSegment(-1, z, y, 2, 1, z, y, 2);
+    }
+
+    private static double capture(TerrainSampler terrain, int floor, RiverSegment first, RiverSegment second) {
+        var segments = new ArrayList<>(List.of(channel(0, 100), first, second));
+        int[] floors = {floor, 100, 100};
+        var capture = new RiverGradeCapture(segments, StreamsConfig.defaults(8, 1, 384, 0, 0), terrain);
+        NetworkTracer.captureLowerGrades(segments, new int[3], floors, capture);
+        return segments.getFirst().y2();
+    }
+
     @Test void diagonalEndpointsPropagateFloorsWithoutAliasingNegativeCoordinates() throws Exception {
         int count = 1024;
         var segments = new ArrayList<RiverSegment>();

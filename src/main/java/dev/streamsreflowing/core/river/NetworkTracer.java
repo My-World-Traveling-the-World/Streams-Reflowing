@@ -32,7 +32,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Function;
 
@@ -1150,23 +1149,9 @@ public final class NetworkTracer {
             nArray6[i] = Math.max(nArray6[i], (int)Math.round(dArrayW2[i]) + RiverEngine.insetFor((riverSegment.w1() + riverSegment.w2()) * 0.5, streamsConfig));
         }
         long lakeFloorsFinished = System.nanoTime();
-        int[] nArrayChain = NetworkTracer.chainIds(arrayList7);
-        double d48 = Math.max(8.0, streamsConfig.maxWidth() * 2.0);
-        HashMap<Long, List<Integer>> hashMap5 = new HashMap<Long, List<Integer>>();
-        for (n6 = 0; n6 < arrayList7.size(); ++n6) {
-            RiverSegment riverSegment = (RiverSegment)arrayList7.get(n6);
-            int n143 = (int)Math.floor(riverSegment.minX() / d48);
-            n12 = (int)Math.floor(riverSegment.maxX() / d48);
-            int n144 = (int)Math.floor(riverSegment.minZ() / d48);
-            n11 = (int)Math.floor(riverSegment.maxZ() / d48);
-            for (int i = n143; i <= n12; ++i) {
-                for (int j = n144; j <= n11; ++j) {
-                    hashMap5.computeIfAbsent((long)i << 32 ^ (long)j & 0xFFFFFFFFL, l -> new ArrayList()).add(n6);
-                }
-            }
-        }
+        var gradeCapture = new RiverGradeCapture(arrayList7, streamsConfig, terrainSampler);
         for (n6 = 0; n6 < 4; ++n6) {
-            boolean bl7 = NetworkTracer.a(arrayList7, nArrayOutlets, nArray6, streamsConfig, terrainSampler, nArrayChain, hashMap5, d48);
+            boolean bl7 = captureLowerGrades(arrayList7, nArrayOutlets, nArray6, gradeCapture);
             for (int i = 0; i < arrayList7.size(); ++i) {
                 RiverSegment riverSegment;
                 n12 = nArray6[i];
@@ -1419,80 +1404,25 @@ public final class NetworkTracer {
         return n;
     }
 
-    private static boolean a(List<RiverSegment> list, int[] nArray, int[] nArray2, StreamsConfig streamsConfig, TerrainSampler terrainSampler, int[] nArray3, Map<Long, List<Integer>> map, double d) {
-        int n2;
-        int n3 = list.size();
-        if (n3 < 2) {
-            return false;
-        }
-        ThreadLocal<ColumnCache> columnCacheThreadLocal = ThreadLocal.withInitial(() -> new ColumnCache());
-        double d2 = Math.max(streamsConfig.maxWidth() * 2.0 + 2.0, 40.0);
-        double[] dArray = new double[n3];
-        for (n2 = 0; n2 < n3; ++n2) {
-            dArray[n2] = list.get(n2).y2();
-        }
-        LowResGrid.parallelFor(n3, n -> {
-            ColumnCache columnCache = columnCacheThreadLocal.get();
-            RiverSegment riverSegment = (RiverSegment)list.get(n);
-            double d3 = (riverSegment.x1() + riverSegment.x2()) * 0.5;
-            double d4 = (riverSegment.z1() + riverSegment.z2()) * 0.5;
-            double d5 = riverSegment.widthAt(0.5);
-            double d6 = Double.NaN;
-            int n148 = (int)Math.floor((d3 - d2) / d);
-            int n149 = (int)Math.floor((d3 + d2) / d);
-            int n4 = (int)Math.floor((d4 - d2) / d);
-            int n5 = (int)Math.floor((d4 + d2) / d);
-            for (int i = n148; i <= n149; ++i) {
-                for (int j = n4; j <= n5; ++j) {
-                    List list2 = (List)map.get((long)i << 32 ^ (long)j & 0xFFFFFFFFL);
-                    if (list2 == null) continue;
-                    Iterator iterator = list2.iterator();
-                    while (iterator.hasNext()) {
-                        double d7;
-                        double d8;
-                        double d9;
-                        int n6 = (Integer)iterator.next();
-                        if (nArray3[n6] == nArray3[n]) continue;
-                        RiverSegment riverSegment2 = (RiverSegment)list.get(n6);
-                        double d10 = riverSegment2.distanceAt(d3, d4, d9 = riverSegment2.clampParam(d3, d4));
-                        if (d10 > d5 + (d8 = riverSegment2.widthAt(d9)) + 2.0) {
-                            double d11;
-                            d7 = d5 + Math.max(5.0, d5 * streamsConfig.bankWidth()) + d8 + Math.max(5.0, d8 * streamsConfig.bankWidth());
-                            if (d10 > Math.min(40.0, d7) || (d11 = riverSegment2.gradeAt(d9)) >= riverSegment.y2() - 1.0 || !Double.isNaN(d6) && d11 >= d6) continue;
-                            double d12 = riverSegment2.x1() + (riverSegment2.x2() - riverSegment2.x1()) * d9;
-                            double d13 = riverSegment2.z1() + (riverSegment2.z2() - riverSegment2.z1()) * d9;
-                            double d14 = Double.NEGATIVE_INFINITY;
-                            for (int k = 1; k <= 3; ++k) {
-                                double d15 = (double)k / 4.0;
-                                d14 = Math.max(d14, NetworkTracer.a(terrainSampler, columnCache, d3 + (d12 - d3) * d15, d4 + (d13 - d4) * d15));
-                            }
-                            if (d14 >= riverSegment.y2() + 5.0) continue;
-                            d6 = d11;
-                            continue;
-                        }
-                        d7 = riverSegment2.gradeAt(d9);
-                        if (!(d7 < riverSegment.y2() - 1.0) || !Double.isNaN(d6) && !(d7 < d6)) continue;
-                        d6 = d7;
-                    }
-                }
+    static boolean captureLowerGrades(List<RiverSegment> segments, int[] outlets, int[] floors,
+                                      RiverGradeCapture capture) {
+        // 整轮候选取高结束后才按原序写回，后面的段不会读到本轮中途的结果。
+        double[] grades = capture.sample(floors);
+        boolean changed = false;
+        for (int i = 0; i < segments.size(); i++) {
+            RiverSegment segment = segments.get(i);
+            double grade = floors[i] == Integer.MIN_VALUE ? grades[i] : Math.max(grades[i], floors[i]);
+            if (!(grade < segment.y2())) continue;
+            changed = true;
+            if (K != null && NetworkTracer.b((segment.x1() + segment.x2()) * 0.5, (segment.z1() + segment.z2()) * 0.5)) {
+                Constants.LOG.info("[SR-SEGDUMP] capture DROP: seg {} sys={} y2 {} -> {}{}", i, outlets[i],
+                        String.format(Locale.ROOT, "%.2f", segment.y2()), String.format(Locale.ROOT, "%.2f", grade),
+                        floors[i] != Integer.MIN_VALUE && grades[i] < floors[i] ? " (held at lake floor " + floors[i] + ")" : "");
             }
-            if (!Double.isNaN(d6)) {
-                dArray[n] = Math.min(dArray[n], d6);
-            }
-        });
-        n2 = 0;
-        for (int i = 0; i < n3; ++i) {
-            double d3;
-            RiverSegment riverSegment = list.get(i);
-            double d4 = d3 = nArray2[i] == Integer.MIN_VALUE ? dArray[i] : Math.max(dArray[i], (double)nArray2[i]);
-            if (!(d3 < riverSegment.y2())) continue;
-            n2 = 1;
-            if (K != null && NetworkTracer.b((riverSegment.x1() + riverSegment.x2()) * 0.5, (riverSegment.z1() + riverSegment.z2()) * 0.5)) {
-                Constants.LOG.info("[SR-SEGDUMP] capture DROP: seg {} sys={} y2 {} -> {}{}", i, nArray[i], String.format(Locale.ROOT, "%.2f", riverSegment.y2()), String.format(Locale.ROOT, "%.2f", d3), nArray2[i] != Integer.MIN_VALUE && dArray[i] < (double)nArray2[i] ? " (held at lake floor " + nArray2[i] + ")" : "");
-            }
-            list.set(i, new RiverSegment(riverSegment.x1(), riverSegment.z1(), Math.max(riverSegment.y1(), d3), riverSegment.w1(), riverSegment.x2(), riverSegment.z2(), d3, riverSegment.w2()));
+            segments.set(i, new RiverSegment(segment.x1(), segment.z1(), Math.max(segment.y1(), grade), segment.w1(),
+                    segment.x2(), segment.z2(), grade, segment.w2()));
         }
-        return n2 != 0;
+        return changed;
     }
 
     /*
@@ -2715,19 +2645,6 @@ public final class NetworkTracer {
         }
         double d4 = terrainSampler.groundHeight(n2, n);
         columnCache.put(l, d4);
-        return d4;
-    }
-
-    private static double a(TerrainSampler terrainSampler, Map<Long, Double> map, double d, double d2) {
-        int n;
-        int n2 = (int)Math.round(d);
-        long l = ColumnKey.of(n2, n = (int)Math.round(d2));
-        Double d3 = map.get(l);
-        if (d3 != null) {
-            return d3;
-        }
-        double d4 = terrainSampler.groundHeight(n2, n);
-        map.put(l, d4);
         return d4;
     }
 
