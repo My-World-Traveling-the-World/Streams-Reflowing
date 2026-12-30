@@ -15,6 +15,39 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StreamsConfigDraftTest {
+    @Test void prewarmFlagsUseTheServiceInterpretationOfExplicitValues() {
+        var defaults = new StreamsConfigDraft(Map.of());
+        for (String key : List.of("enabled", "runtimeEnabled")) {
+            assertEquals("true", field(defaults, key).input());
+            for (String raw : List.of("0", "1", "", "  ", "yes", "invalid", "FALSE", " false ", " TrUe ", "true")) {
+                var draft = new StreamsConfigDraft(Map.of(key, raw));
+                Field flag = field(draft, key);
+                boolean expected = raw.trim().equalsIgnoreCase("true");
+                assertEquals(Boolean.toString(expected), flag.input(), key + "=" + raw);
+                assertTrue(draft.changes().isEmpty());
+                flag.set(Boolean.toString(!expected));
+                assertEquals(Map.of(key, Boolean.toString(!expected)), draft.changes());
+                var reopened = new StreamsConfigDraft(draft.changes());
+                assertEquals(flag.input(), field(reopened, key).input());
+                assertTrue(reopened.changes().isEmpty());
+                flag.reset();
+                assertEquals(expected ? Map.of() : Map.of(key, "true"), draft.changes());
+            }
+        }
+    }
+
+    @Test void commonAndClientFlagsKeepTheirOwnDefaultsForUnrecognizedValues() {
+        for (String raw : List.of("", "0", "1", "yes", "invalid")) {
+            var draft = new StreamsConfigDraft(Map.of("generateStreams", raw, "legacyStreamFluid", raw,
+                    "loadingNotice", raw, "fastChunkLoading", raw));
+            assertEquals("true", field(draft, "generateStreams").input());
+            assertEquals("false", field(draft, "legacyStreamFluid").input());
+            assertEquals("true", field(draft, "loadingNotice").input());
+            assertEquals("true", field(draft, "fastChunkLoading").input());
+            assertTrue(draft.changes().isEmpty());
+        }
+    }
+
     @Test void everyLoaderKeyHasOneEditorAndBothLanguages() throws IOException {
         var draft = new StreamsConfigDraft(Map.of());
         assertEquals(70, draft.all().size());
@@ -25,6 +58,7 @@ class StreamsConfigDraftTest {
         for (String locale : List.of("zh_cn", "en_us")) {
             Path path = Path.of("src/main/resources/assets/streamsreflowing/lang", locale + ".json");
             var entries = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+            assertTrue(entries.has("streamsreflowing.configuration.prewarmSwitch"));
             for (Field field : draft.all()) {
                 String key = "streamsreflowing.configuration." + field.key;
                 assertTrue(entries.has(key), key);

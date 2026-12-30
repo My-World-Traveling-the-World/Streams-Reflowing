@@ -174,6 +174,9 @@ final class StreamsOptionRow {
         MutableComponent tip = name.copy().withColor(ACCENT).append("\n")
                 .append(tr(field.key + ".help").withColor(TEXT)).append("\n")
                 .append(tr("default", pretty(field, field.defaultValue)).withColor(SOFT));
+        if (field.key.equals("enabled") || field.key.equals("runtimeEnabled")) {
+            tip.append("\n").append(tr("prewarmSwitch").withColor(SOFT));
+        }
         if (number != null) tip.append("\n").append(range().withColor(field.invalid() ? ERROR : SOFT));
         if (!effective.isEmpty()) tip.append("\n").append(tr("effective", pretty(field, effective)));
         tip.append("\n").append(Component.literal(field.key).withColor(SOFT));

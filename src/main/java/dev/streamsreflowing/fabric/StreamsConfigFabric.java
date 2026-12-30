@@ -922,16 +922,14 @@ public final class StreamsConfigFabric {
     }
 
     private static boolean parseBool(Properties props, String key, boolean def) {
-        String v = props.getProperty(key);
-        if (v == null) {
-            return def;
-        }
-        if ((v = v.trim()).equalsIgnoreCase("true")) {
-            return true;
-        }
-        if (v.equalsIgnoreCase("false")) {
-            return false;
-        }
+        return parseBool(props.getProperty(key), def);
+    }
+
+    static boolean parseBool(String raw, boolean def) {
+        if (raw == null) return def;
+        String value = raw.trim();
+        if (value.equalsIgnoreCase("true")) return true;
+        if (value.equalsIgnoreCase("false")) return false;
         return def;
     }
 

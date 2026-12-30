@@ -13,6 +13,28 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamsConfigFilesTest {
     @TempDir Path directory;
 
+    @Test void prewarmSaveKeepsUneditedSwitchesAndReopensCanonicalEdits() throws IOException {
+        Path file = directory.resolve(StreamsPrewarmConfig.FILE_NAME);
+        String original = "# existing pack\nenabled=0\nruntimeEnabled=1\n";
+        Files.writeString(file, original);
+        StreamsConfigFiles.write(directory, Map.of("startupRadiusChunks", "90"));
+        assertEquals(original + "startupRadiusChunks=90\n", Files.readString(file));
+        var before = StreamsConfigFiles.read(directory);
+        assertFalse(StreamsConfigFiles.readFlag("enabled", before.get("enabled"), true));
+        assertFalse(StreamsConfigFiles.readFlag("runtimeEnabled", before.get("runtimeEnabled"), true));
+        StreamsConfigFiles.write(directory, Map.of("enabled", "true"));
+        var after = StreamsConfigFiles.read(directory);
+        assertTrue(StreamsConfigFiles.readFlag("enabled", after.get("enabled"), true));
+        assertEquals("1", after.get("runtimeEnabled"));
+        assertFalse(StreamsConfigFiles.readFlag("runtimeEnabled", after.get("runtimeEnabled"), true));
+        StreamsConfigFiles.write(directory, Map.of("enabled", "false", "runtimeEnabled", "true"));
+        assertEquals("# existing pack\nenabled=false\nruntimeEnabled=true\nstartupRadiusChunks=90\n",
+                Files.readString(file));
+        var reopened = StreamsConfigFiles.read(directory);
+        assertFalse(StreamsConfigFiles.readFlag("enabled", reopened.get("enabled"), true));
+        assertTrue(StreamsConfigFiles.readFlag("runtimeEnabled", reopened.get("runtimeEnabled"), true));
+    }
+
     @Test void legacySamplerOptionDoesNotChangeRadiusOrHeightLimit() throws IOException {
         Path file = directory.resolve(StreamsPrewarmConfig.FILE_NAME);
         Files.writeString(file, "gpuTerrainSampling=true\nmaxRiverPlanY=140\nstartupRadiusChunks=177\n");

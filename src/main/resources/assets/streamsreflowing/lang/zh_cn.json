@@ -31,6 +31,7 @@
   "streamsreflowing.configuration.save": "保存",
   "streamsreflowing.configuration.default": "默认值  %s",
   "streamsreflowing.configuration.effective": "实际取值  %s",
+  "streamsreflowing.configuration.prewarmSwitch": "配置文件缺少此键时默认开启。填写 true 开启，false 关闭。空值、0、1 和其他无效值都按关闭处理。",
   "streamsreflowing.configuration.empty": "空",
   "streamsreflowing.configuration.edit": "编辑列表  %s 项",
   "streamsreflowing.configuration.listHint": "每行填写一项，也可用逗号分隔。",

@@ -1,5 +1,16 @@
 # 河流开发指南与交接
 
+<a id="prewarm-switches"></a>
+## 2026-12-30　预热开关与菜单一致性
+
+在 `ba4964b` 上补入回归，`enabled=0` 首次断言失败。服务读到关闭，菜单显示开启。两项预热开关 `enabled` 和 `runtimeEnabled` 现共用 `StreamsPrewarmConfig.parseSwitch`。缺键时默认开启，显式值去除首尾空白并忽略大小写后，只有 `true` 开启。`false`、空值、`0`、`1` 和其他非法值均关闭。配置模板及菜单中英文悬停提示已写明规则。主配置及客户端配置中的布尔项遇到非法值时使用各自的默认值，包括预热与性能页的 `fastChunkLoading`。
+
+新增 4 项回归，覆盖服务加载、草稿读值和重开、主配置与客户端回退、临时文件往返。修改预热半径后原有 `enabled=0` 和 `runtimeEnabled=1` 逐字保留。切换开关并保存后，修改项写为 `true` 或 `false`，重开时与运行端一致。
+
+JDK 21.0.5 执行 `.\gradlew.bat --offline --dependency-verification=strict --console=plain --max-workers=2 --no-build-cache --rerun-tasks test check remapJar planContractJar`，11 个任务全部执行成功。`build/test-results/test/` 的 61 份 XML 共 295 项通过，失败、错误和跳过均为零。构建日志为 `build/verify-prewarm-switches-20261230.log`。仓库缺少 `gradle/verification-metadata.xml`，Gradle 依赖摘要校验缺少基准。
+
+客户端已安装并核对正式包 `build/libs/streamsreflowing-2.12.8-fix19.jar` 共 3,079,732 字节，SHA-256 `07d7089f6b88d04921aeb6a7eefa9c9b891f1f868421d90615e20dbb60d42392`。归档校验通过，中英文各有 70 项说明及预热开关提示。计划契约 `build/contract/streams-plan-api.jar` 的 SHA-256 为 `6fc37f13c316ef105912bdd597445c99853b97daf659462ec5e18de7c1429fbd`。
+
 <a id="lake-queue"></a>
 ## 2026-12-30　CPU 采样和湖泊排队
 

@@ -45,6 +45,12 @@ public enum StreamsConfigFiles {
         return Map.copyOf(result);
     }
 
+    /** Use the owning loader's policy for old files, even for fastChunkLoading in the performance tab. */
+    public static boolean readFlag(String key, String raw, boolean fallback) {
+        if (PREWARM.defaults.containsKey(key)) return StreamsPrewarmConfig.parseSwitch(raw);
+        return StreamsConfigFabric.parseBool(raw, fallback);
+    }
+
     /** Read raw choices, including automatic overrides and a stride larger than the current radius. */
     public static Map<String, String> read(Path directory) throws IOException {
         Map<String, String> result = new HashMap<>();

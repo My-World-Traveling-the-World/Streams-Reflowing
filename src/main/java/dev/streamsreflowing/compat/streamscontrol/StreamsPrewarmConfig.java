@@ -60,6 +60,8 @@ public record StreamsPrewarmConfig(
     public static final String DEFAULT_FILE = """
             # PlainCraft Streams Reflowing prewarm configuration.
             # Restart the game or server after changing this file.
+            # Both switches default to on when missing. Write true to enable or false to disable.
+            # Empty values, 0, 1 and other unrecognized values disable the corresponding switch.
             enabled=true
 
             # Exact river plans are built for this radius around world spawn before entry.
@@ -137,7 +139,7 @@ public record StreamsPrewarmConfig(
         return current;
     }
 
-    private static StreamsPrewarmConfig from(Properties properties) {
+    static StreamsPrewarmConfig from(Properties properties) {
         int processors = Math.max(1, Runtime.getRuntime().availableProcessors());
         int configuredStartupThreads = integer(properties, "startupSamplerThreads", 0, 0, processors);
         int configuredPlateWorkers = integer(properties, "startupPlateWorkers", 0, 0,
@@ -151,8 +153,8 @@ public record StreamsPrewarmConfig(
                 MAX_PREWARM_RADIUS_CHUNKS);
         if (runtimeRadius > 0) runtimeStride = Math.min(runtimeStride, runtimeRadius);
         return new StreamsPrewarmConfig(
-                bool(properties, "enabled", true),
-                bool(properties, "runtimeEnabled", true),
+                parseSwitch(properties.getProperty("enabled")),
+                parseSwitch(properties.getProperty("runtimeEnabled")),
                 integer(properties, "startupRadiusChunks", 128, 0,
                         MAX_PREWARM_RADIUS_CHUNKS),
                 runtimeRadius,
@@ -173,9 +175,9 @@ public record StreamsPrewarmConfig(
                 startupProfile.samplerThreads(), 2, startupProfile.plateWorkers(), 140);
     }
 
-    private static boolean bool(Properties properties, String key, boolean fallback) {
-        String raw = properties.getProperty(key);
-        return raw == null ? fallback : Boolean.parseBoolean(raw.trim());
+    /** Both prewarm switches default to on. Historically only an explicit true enables a present key. */
+    public static boolean parseSwitch(String raw) {
+        return raw == null || Boolean.parseBoolean(raw.trim());
     }
 
     private static int integer(Properties properties, String key, int fallback, int min, int max) {

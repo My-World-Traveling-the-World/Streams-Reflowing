@@ -214,8 +214,12 @@ final class StreamsConfigDraft {
         }
 
         private void load(String saved) {
-            String parsed = saved == null ? null : parse(saved, true);
-            original = parsed == null ? defaultValue : parsed;
+            if (kind == FLAG) {
+                original = Boolean.toString(StreamsConfigFiles.readFlag(key, saved, Boolean.parseBoolean(defaultValue)));
+            } else {
+                String parsed = saved == null ? null : parse(saved, true);
+                original = parsed == null ? defaultValue : parsed;
+            }
             set(original);
         }
 

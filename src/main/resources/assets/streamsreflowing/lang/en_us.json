@@ -34,6 +34,7 @@
   "streamsreflowing.configuration.save": "Save",
   "streamsreflowing.configuration.default": "Default  %s",
   "streamsreflowing.configuration.effective": "Effective value  %s",
+  "streamsreflowing.configuration.prewarmSwitch": "A missing key defaults to on. Use true for on or false for off. Blank values, 0, 1 and other invalid values turn this switch off.",
   "streamsreflowing.configuration.empty": "Empty",
   "streamsreflowing.configuration.edit": "Edit list  (%s)",
   "streamsreflowing.configuration.listHint": "Use one entry per line or separate entries with commas.",
