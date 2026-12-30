@@ -73,7 +73,7 @@ final class PlatePriorityFlood {
         if (!banks.isEmpty()) {
             // 并行只读采样，统一按扫描顺序写回，避免边界条件随并发完成顺序改变。
             double[] heights = new double[banks.size()];
-            LowResGrid.parallelFor(banks.size(), i -> {
+            LowResGrid.parallelForUneven(banks.size(), i -> {
                 int cell = banks.get(i);
                 int x = Math.round(grid.worldX(grid.gi(cell))), z = Math.round(grid.worldZ(grid.gj(cell)));
                 double water = terrain.riverSurface(x, z);

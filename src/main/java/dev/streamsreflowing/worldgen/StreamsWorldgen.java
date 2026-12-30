@@ -403,15 +403,22 @@ public final class StreamsWorldgen {
     }
 
     public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox) {
+        return structureFootprintOnStream(state, boundingBox, false);
+    }
+
+    public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox, boolean survey) {
+        RiverEngine riverEngine = engineForGeneration(state);
+        if (riverEngine == null) return false;
+        if (survey) return riverEngine.testPublishedFootprint(() -> checkFootprint(riverEngine, boundingBox, false));
+        return checkFootprint(riverEngine, boundingBox, true);
+    }
+
+    private static boolean checkFootprint(RiverEngine riverEngine, BoundingBox boundingBox, boolean requestMissing) {
         int n;
         int n2;
         int n3;
         int n4;
         int n5;
-        RiverEngine riverEngine = engineForGeneration(state);
-        if (riverEngine == null) {
-            return false;
-        }
         int n6 = E;
         double d3 = (double)(boundingBox.maxX() - boundingBox.minX()) / 2.0 + (double)n6 + 1.0;
         double d4 = (double)(boundingBox.maxZ() - boundingBox.minZ()) / 2.0 + (double)n6 + 1.0;
@@ -420,7 +427,7 @@ public final class StreamsWorldgen {
         // 缺板时复用上一次查询的邻板，不再按同一中心和半径重新枚举。
         var plates = riverEngine.platesNear(centerX, centerZ, Math.sqrt(d3 * d3 + d4 * d4));
         if (!riverEngine.platesReady(plates)) {
-            StreamPrefetcher.requestPlates(riverEngine, plates, PlateSource.STRUCTURE);
+            if (requestMissing) StreamPrefetcher.requestPlates(riverEngine, plates, PlateSource.STRUCTURE);
             return false;
         }
         int n7 = boundingBox.minX() - n6;

@@ -46,6 +46,36 @@ public final class Lake {
         return (this.h[n5 >>> 6] & 1L << (n5 & 0x3F)) != 0L;
     }
 
+    /** 按 covers 的整数列边界求圆心到湿格的最近距离，圆周上的列也算接触。 */
+    boolean touchesDisk(int x, int z, int radius) {
+        int spacing = spacing();
+        int localX = x - cellMinX() + (spacing >> 1);
+        int localZ = z - cellMinZ() + (spacing >> 1);
+        if (localX < -radius || localZ < -radius
+                || localX - radius >= cellsWide() * spacing || localZ - radius >= cellsHigh() * spacing) {
+            return false;
+        }
+        int firstX = Math.max(0, localX - radius) / spacing;
+        int firstZ = Math.max(0, localZ - radius) / spacing;
+        int lastX = Math.min(cellsWide() - 1, (localX + radius) / spacing);
+        int lastZ = Math.min(cellsHigh() - 1, (localZ + radius) / spacing);
+        for (int row = firstZ; row <= lastZ; row++) {
+            int dz = distanceToCell(localZ, row, spacing);
+            for (int col = firstX; col <= lastX; col++) {
+                int cell = row * cellsWide() + col;
+                if ((mask()[cell >>> 6] & (1L << (cell & 63))) == 0L) continue;
+                int dx = distanceToCell(localX, col, spacing);
+                if (dx * dx + dz * dz <= radius * radius) return true;
+            }
+        }
+        return false;
+    }
+
+    private static int distanceToCell(int position, int cell, int spacing) {
+        int offset = position - cell * spacing;
+        return Math.max(0, Math.max(-offset, offset - spacing + 1));
+    }
+
     public boolean coversWithin(int n, int n2, int n3) {
         int n4 = Math.floorDiv(n - this.d + (this.c >> 1), this.c);
         int n5 = Math.floorDiv(n2 - this.e + (this.c >> 1), this.c);

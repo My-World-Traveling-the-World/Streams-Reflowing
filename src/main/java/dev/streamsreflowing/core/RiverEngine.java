@@ -1118,6 +1118,11 @@ public final class RiverEngine {
         return true;
     }
 
+    /** 结构试摆只读已发布结果，包括邻板河槽和湖口查询。 */
+    public boolean testPublishedFootprint(java.util.function.BooleanSupplier probe) {
+        return plates.testPublished(probe);
+    }
+
     public CompletableFuture<Void> whenPlatesReadyNear(double x, double z, double radius, Executor executor) {
         return whenPlatesReady(platesNear(x, z, radius), executor);
     }

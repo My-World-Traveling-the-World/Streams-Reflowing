@@ -2,6 +2,7 @@ package dev.streamsreflowing.api;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * 提供方拥有的只读契约，不引用Minecraft或内部引擎；named/intermediary共享同一签名。
@@ -53,6 +54,19 @@ public final class RiverPlanApi {
     private static volatile Provider provider;
     private RiverPlanApi() {}
     public static boolean isInstalled() { return provider != null; }
+
+    /** 结构预测沿用原群系判定，河道冲突只读已发布的板。标记只随本次试摆调用传递。 */
+    public static <T> Predicate<T> structureSurvey(Predicate<T> validBiome) {
+        return new Survey<>(Objects.requireNonNull(validBiome));
+    }
+
+    public static boolean isStructureSurvey(Predicate<?> validBiome) {
+        return validBiome instanceof Survey<?>;
+    }
+
+    private record Survey<T>(Predicate<T> validBiome) implements Predicate<T> {
+        @Override public boolean test(T biome) { return validBiome.test(biome); }
+    }
 
     /** 仅河流入口安装，消费者无需依赖道路后端或河流内部类型。 */
     public static synchronized void register(Provider implementation) {

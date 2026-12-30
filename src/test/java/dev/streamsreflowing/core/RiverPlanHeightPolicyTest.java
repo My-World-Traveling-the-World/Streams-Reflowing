@@ -298,6 +298,10 @@ class RiverPlanHeightPolicyTest {
             assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box));
             current.set(null, withCeiling(previous, 100));
             assertTrue(StreamsWorldgen.structureFootprintOnStream(state, box));
+            assertTrue(StreamsWorldgen.structureFootprintOnStream(state, box, true));
+            int ready = engine.cachedPlateCount();
+            assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box.moved(32000, 0, 0), true));
+            assertEquals(ready, engine.cachedPlateCount());
             engine.setStreamsEnabled(false);
             assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box));
         } finally {

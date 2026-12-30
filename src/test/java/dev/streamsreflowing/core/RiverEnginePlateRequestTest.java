@@ -18,6 +18,40 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class RiverEnginePlateRequestTest {
+    @Test void structureSurveyNeverStartsOrWaitsForUnpublishedNeighborPlates() {
+        var key = new PlateKey(-7, 1);
+        var queued = new PlateKey(-8, 2);
+        var ready = new PlateKey(0, 0);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), StreamsConfig.defaults());
+        for (boolean connect : new boolean[]{false, true}) {
+            var builds = new AtomicInteger();
+            var queue = new ArrayDeque<Runnable>();
+            try (var plates = new RiverPlateNetworks(connect, (plate, request) -> {
+                builds.incrementAndGet();
+                return network;
+            }, (plate, bases) -> bases.apply(plate))) {
+                plates.networkFor(ready);
+                var waiting = plates.request(queued, queue::add, PlateSource.CHUNK_STEP);
+                assertTrue(plates.testPublished(() -> plates.networkFor(ready) == network));
+                assertFalse(plates.testPublished(() -> plates.networkFor(queued) == network));
+                assertFalse(plates.testPublished(() -> plates.baseFor(key) == network));
+                assertFalse(plates.testPublished(() -> {
+                    assertFalse(plates.testPublished(() -> plates.networkFor(key) == network));
+                    return plates.networkFor(key) == network;
+                }));
+                assertEquals(1, builds.get());
+                assertFalse(waiting.isDone());
+                assertThrows(IllegalStateException.class, () -> plates.testPublished(() -> {
+                    throw new IllegalStateException("试摆失败");
+                }));
+                assertSame(network, plates.networkFor(key));
+                queue.remove().run();
+                waiting.join();
+                assertEquals(3, builds.get());
+            }
+        }
+    }
+
     @Test void planPrewarmRepublishesEvictedLocalNetworksAndReleasesQueuedDemand() {
         var key = new PlateKey(-7, 1);
         var network = NetworkTracer.assemble(key, List.of(), List.of(), StreamsConfig.defaults());

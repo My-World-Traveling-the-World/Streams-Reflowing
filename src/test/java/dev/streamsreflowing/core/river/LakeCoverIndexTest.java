@@ -9,6 +9,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class LakeCoverIndexTest {
     @Test
+    void diskTouchMatchesEveryColumnIncludingCellCornersAndNegativeCoordinates() {
+        for (int spacing : new int[]{1, 2, 3, 4, 7, 8, 16}) {
+            Lake lake = lake(-57, -29, spacing, 11, 7, 0);
+            for (int x = -74; x <= 125; x++) {
+                for (int z = -46; z <= 91; z++) {
+                    assertEquals(touchesByColumns(lake, x, z), lake.touchesDisk(x, z, 4),
+                            "spacing=" + spacing + " x=" + x + " z=" + z);
+                }
+            }
+        }
+    }
+
+    private static boolean touchesByColumns(Lake lake, int x, int z) {
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                if (dx * dx + dz * dz <= 16 && lake.covers(x + dx, z + dz)) return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
     void indexedHitsMatchFullScanAcrossNegativeCoordinatesAndBucketEdges() {
         List<Lake> lakes = List.of(
                 lake(-129, -65, 8, 20, 12, 0),

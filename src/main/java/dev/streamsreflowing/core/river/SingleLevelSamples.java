@@ -92,6 +92,9 @@ final class SingleLevelSamples implements TerrainSampler {
         probeRounds++;
         nextProbe = waves + (wide ? MAX_STEPS : 3 * MAX_STEPS);
         LowResGrid.parallelForUneven(paths.size(), i -> paths.get(i).follow(visited, window, level), waves > MAX_STEPS);
+        if (!escaped && !wide && limit == 1 && frontier.size() > 1) {
+            retryNarrowOutlet(paths, frontier, visited, window, level);
+        }
         if (escaped) return true;
         // 工作线程各写自己的短路径，整批结束后归并，每轮至多另留 288 列。
         if (known == null) known = new ColumnCache(3 * steps * paths.size() * 2);
@@ -100,6 +103,25 @@ final class SingleLevelSamples implements TerrainSampler {
             for (int i = 0; i < path.size; i++) known.put(path.keys[i], path.heights[i]);
         }
         return false;
+    }
+
+    /** 窄口只有一条试探线。首排被干堤挡住时，同侧并排的水道可接着用本轮剩余步数。 */
+    private void retryNarrowOutlet(List<Path> paths, List<Integer> frontier, boolean[] visited,
+                                   FineLakeRefiner.Window window, int level) {
+        Path first = paths.getFirst();
+        int left = first.steps - first.attempted;
+        for (int cell : frontier) {
+            if (left == 0 || escaped) break;
+            int col = cell % window.width(), row = cell / window.width();
+            if (col == first.col && row == first.row) continue;
+            if (first.dx == 0 ? row != first.row : col != first.col) continue;
+            if (visited[cell + first.dx + first.dz * window.width()]) continue;
+            if (!window.atBorder(col + left * first.dx, row + left * first.dz)) continue;
+            var path = new Path(col, row, first.dx, first.dz, left);
+            path.follow(visited, window, level);
+            paths.add(path);
+            left -= path.attempted;
+        }
     }
 
     private final class Probes {

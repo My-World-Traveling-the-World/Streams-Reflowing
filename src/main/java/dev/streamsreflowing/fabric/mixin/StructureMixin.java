@@ -3,6 +3,7 @@
  */
 package dev.streamsreflowing.fabric.mixin;
 
+import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.fabric.StreamsConfigFabric;
 import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import java.util.function.Predicate;
@@ -34,7 +35,8 @@ public abstract class StructureMixin {
         }
         StructureStart start = cir.getReturnValue();
         // 结构试摆同样会进入这里，不能拿另一个维度的河网决定是否保留。
-        if (start != null && start.isValid() && StreamsWorldgen.structureFootprintOnStream(state, start.getBoundingBox())) {
+        if (start != null && start.isValid() && StreamsWorldgen.structureFootprintOnStream(
+                state, start.getBoundingBox(), RiverPlanApi.isStructureSurvey(validBiome))) {
             cir.setReturnValue(StructureStart.INVALID_START);
         }
     }

@@ -1051,10 +1051,25 @@ public final class NetworkTracer {
             hashMap3.put(object23, object3 >= 0 && nArray2[object3] >= 0 ? (Lake)iterator.get(nArray2[object3]) : null);
         }
         List<Integer> listLakeIdx = new ArrayList<Integer>();
+        List[] listArray2 = new List[arrayList4.size()];
+        java.util.function.IntConsumer traceOutlet = index -> {
+            var segments = new ArrayList<RiverSegment>();
+            NetworkTracer.a((PendingOutflow)arrayList4.get(index), lowResGrid, nArray, nArray2, iterator,
+                    dArray, n31, terrainSampler, streamsConfig, l2, segments);
+            listArray2[index] = segments;
+        };
         if (streamsConfig.growFromWater()) {
             listArray = new List[arrayList8.size()];
             final int[] nArray3Final = nArray3;
-            LowResGrid.parallelFor(arrayList8.size(), arg_0 -> NetworkTracer.a(listArray, arrayList8, nArray, nArray2, iterator, hashMap3, nArraySys, blArray4, nArray3Final, dArray, dArrayWet, lowResGrid, terrainSampler, wetnessSampler, streamsConfig, l2, n31, arg_0));
+            // 河链与湖泊出水只读同一份流向网。空闲线程直接领下一条，归并仍先河链后出水。
+            LowResGrid.parallelForUneven(listArray.length + listArray2.length, index -> {
+                if (index < listArray.length) {
+                    NetworkTracer.a(listArray, arrayList8, nArray, nArray2, iterator, hashMap3, nArraySys, blArray4,
+                            nArray3Final, dArray, dArrayWet, lowResGrid, terrainSampler, wetnessSampler, streamsConfig, l2, n31, index);
+                } else {
+                    traceOutlet.accept(index - listArray.length);
+                }
+            });
             for (int i = 0; i < listArray.length; ++i) {
                 object3 = nArraySys[(Integer)arrayList8.get(i)];
                 for (object2 = 0; object2 < listArray[i].size(); ++object2) {
@@ -1073,13 +1088,8 @@ public final class NetworkTracer {
                 }
                 arrayList7.addAll(list);
             }
+            LowResGrid.parallelForUneven(listArray2.length, traceOutlet);
         }
-        List[] listArray2 = new List[arrayList4.size()];
-        LowResGrid.parallelFor(arrayList4.size(), n2 -> {
-            ArrayList<RiverSegment> arrayListSegs = new ArrayList<RiverSegment>();
-            NetworkTracer.a((PendingOutflow)arrayList4.get(n2), lowResGrid, nArray, nArray2, iterator, dArray, n31, terrainSampler, streamsConfig, l2, arrayListSegs);
-            listArray2[n2] = arrayListSegs;
-        });
         for (int i = 0; i < listArray2.length; ++i) {
             PendingOutflow pendingOutflow = (PendingOutflow)arrayList4.get(i);
             object2 = pendingOutflow.outlet() >= 0 && nArraySys[pendingOutflow.outlet()] >= 0 ? nArraySys[pendingOutflow.outlet()] : -(pendingOutflow.outlet() + 2);
@@ -1090,34 +1100,41 @@ public final class NetworkTracer {
         }
         long l18 = System.nanoTime();
         boolean[] blArray10 = new boolean[iterator.size()];
-        NetworkTracer.a(arrayList7, listLakeIdx, iterator, blArray10, n31, streamsConfig, terrainSampler);
-        double[] dArrayHead = new double[arrayList7.size()];
-        int[] nArray4 = new int[arrayList7.size()];
-        for (n14 = 0; n14 <= iterator.size() && !arrayList7.isEmpty(); ++n14) {
-            NetworkTracer.a(arrayList7, iterator, blArray10, dArrayHead, nArray4);
+        // 删湖只更新标志，掩码和索引顺序在最终移除前都不变。无湖板仍须剪除孤河。
+        var lakeIndex = new LakeCoverIndex(iterator);
+        pruneOrphans(arrayList7, listLakeIdx, iterator, blArray10, lakeIndex, n31, streamsConfig, terrainSampler);
+        int activeLakes = iterator.size();
+        int contactCapacity = activeLakes == 0 ? 0 : arrayList7.size();
+        double[] contactLevels = new double[contactCapacity];
+        int[] contactLakes = new int[contactCapacity];
+        while (activeLakes > 0 && !arrayList7.isEmpty()) {
             int[] nArray5 = NetworkTracer.chainIds(arrayList7);
+            if (!propagateLakeLevels(arrayList7, iterator, blArray10, lakeIndex, nArray5, contactLevels, contactLakes)) break;
             HashSet<Long> hashSet = new HashSet<Long>();
             for (RiverSegment riverSegment : arrayList7) {
                 hashSet.add(NetworkTracer.a(riverSegment.x2(), riverSegment.z2()));
             }
-            object = 0;
+            int previousLakeCount = activeLakes;
             int n140 = Integer.MIN_VALUE;
             for (n6 = 0; n6 < arrayList7.size(); ++n6) {
                 double d46;
                 RiverSegment riverSegment;
                 if (nArray5[n6] == n140) continue;
                 n140 = nArray5[n6];
-                if (nArray4[n6] < 0 || blArray10[nArray4[n6]] || hashSet.contains(NetworkTracer.a((riverSegment = (RiverSegment)arrayList7.get(n6)).x1(), riverSegment.z1())) || !((d46 = riverSegment.y1() - (double)RiverEngine.insetFor(riverSegment.w1(), streamsConfig)) < dArrayHead[n6] - 0.01)) continue;
-                blArray10[nArray4[n6]] = true;
-                object = 1;
-                Lake lake = (Lake)iterator.get(nArray4[n6]);
+                int lakeId = contactLakes[n6];
+                if (lakeId < 0 || blArray10[lakeId]) continue;
+                riverSegment = arrayList7.get(n6);
+                if (hashSet.contains(NetworkTracer.a(riverSegment.x1(), riverSegment.z1()))) continue;
+                d46 = riverSegment.y1() - RiverEngine.insetFor(riverSegment.w1(), streamsConfig);
+                if (!(d46 < contactLevels[n6] - 0.01)) continue;
+                blArray10[lakeId] = true;
+                --activeLakes;
+                Lake lake = iterator.get(lakeId);
                 if (!Boolean.getBoolean("streamsreflowing.caldiag") && K == null) continue;
                 Constants.LOG.info("[SR-LAKEKILL] plate {}: lake at {},{} level {} killed: a contacting stream's head surface {} is below it (cannot be grade-matched)", plateDomain.key(), lake.cellMinX(), lake.cellMinZ(), lake.level(), String.format(Locale.ROOT, "%.1f", d46));
             }
-            if (object == 0) break;
-            NetworkTracer.a(arrayList7, listLakeIdx, iterator, blArray10, n31, streamsConfig, terrainSampler);
-            dArrayHead = new double[arrayList7.size()];
-            nArray4 = new int[arrayList7.size()];
+            if (activeLakes == previousLakeCount) break;
+            pruneOrphans(arrayList7, listLakeIdx, iterator, blArray10, lakeIndex, n31, streamsConfig, terrainSampler);
         }
         long lakeContactsFinished = System.nanoTime();
         int[] nArrayOutlets = new int[listLakeIdx.size()];
@@ -1140,13 +1157,11 @@ public final class NetworkTracer {
             }
             nArray6[i] = n141 == Integer.MIN_VALUE ? Integer.MIN_VALUE : n141 + RiverEngine.insetFor((((RiverSegment)arrayList7.get(i)).w1() + ((RiverSegment)arrayList7.get(i)).w2()) * 0.5, streamsConfig);
         }
-        double[] dArrayW2 = new double[arrayList7.size()];
-        int[] nArray7 = new int[arrayList7.size()];
-        NetworkTracer.a(arrayList7, iterator, blArray10, dArrayW2, nArray7);
-        for (int i = 0; i < arrayList7.size(); ++i) {
-            if (nArray7[i] < 0) continue;
+        // 最后一轮没有再删湖或压缩河段，可以直接沿用传播结果。全删时旧下标已经失效。
+        for (int i = 0; activeLakes > 0 && i < arrayList7.size(); ++i) {
+            if (contactLakes[i] < 0) continue;
             RiverSegment riverSegment = (RiverSegment)arrayList7.get(i);
-            nArray6[i] = Math.max(nArray6[i], (int)Math.round(dArrayW2[i]) + RiverEngine.insetFor((riverSegment.w1() + riverSegment.w2()) * 0.5, streamsConfig));
+            nArray6[i] = Math.max(nArray6[i], (int)Math.round(contactLevels[i]) + RiverEngine.insetFor((riverSegment.w1() + riverSegment.w2()) * 0.5, streamsConfig));
         }
         long lakeFloorsFinished = System.nanoTime();
         var gradeCapture = new RiverGradeCapture(arrayList7, streamsConfig, terrainSampler);
@@ -1599,11 +1614,12 @@ public final class NetworkTracer {
         return Double.NaN;
     }
 
-    private static void a(List<RiverSegment> list, List<Integer> list2, List<Lake> list3, boolean[] blArray, int n, StreamsConfig streamsConfig, TerrainSampler terrainSampler) {
+    private static void pruneOrphans(List<RiverSegment> list, List<Integer> list2, List<Lake> list3,
+                                     boolean[] blArray, LakeCoverIndex lakeCoverIndex, int n,
+                                     StreamsConfig streamsConfig, TerrainSampler terrainSampler) {
         if (!streamsConfig.growFromWater() || list.isEmpty()) {
             return;
         }
-        LakeCoverIndex lakeCoverIndex = new LakeCoverIndex(list3);
         for (int i = 0; i < 64; ++i) {
             RiverSegment object;
             int n2 = list.size();
@@ -1655,18 +1671,16 @@ public final class NetworkTracer {
         }
     }
 
-    private static void a(List<RiverSegment> list, List<Lake> list2, boolean[] blArray, double[] dArray, int[] nArray) {
+    private static boolean propagateLakeLevels(List<RiverSegment> list, List<Lake> list2, boolean[] blArray,
+                                               LakeCoverIndex lakeCoverIndex, int[] nArray2,
+                                               double[] dArray, int[] nArray) {
         int n;
         RiverSegment object;
         int n2;
         int n3 = list.size();
-        Arrays.fill(dArray, Double.NaN);
-        Arrays.fill(nArray, -1);
-        if (n3 == 0) {
-            return;
-        }
-        LakeCoverIndex lakeCoverIndex = new LakeCoverIndex(list2);
-        int[] nArray2 = NetworkTracer.chainIds(list);
+        Arrays.fill(dArray, 0, n3, Double.NaN);
+        Arrays.fill(nArray, 0, n3, -1);
+        boolean anyContact = false;
         double[] dArray2 = new double[n3];
         int[] nArray3 = new int[n3];
         for (n2 = 0; n2 < n3; ++n2) {
@@ -1682,8 +1696,10 @@ public final class NetworkTracer {
                 if (blArray[i] || !(lake = list2.get(i)).covers(n, n4) || !Double.isNaN(dArray2[n2]) && !((double)lake.level() > dArray2[n2])) continue;
                 dArray2[n2] = lake.level();
                 nArray3[n2] = i;
+                anyContact = true;
             }
         }
+        if (!anyContact) return false;
         n2 = 1;
         while (n2 != 0) {
             n2 = 0;
@@ -1716,6 +1732,7 @@ public final class NetworkTracer {
                 n2 = 1;
             }
         }
+        return true;
     }
 
     /** 链编号独立成阶段，保留公开入口给缓存加载和预取消费者。 */
@@ -2446,30 +2463,21 @@ public final class NetworkTracer {
 
     private static double a(List<Lake> list, double d, double d2, double d3, StreamsConfig streamsConfig) {
         double d4 = NetworkTracer.a(list, d, d2);
-        if (Double.isNaN(d4) && Double.isNaN(d4 = NetworkTracer.a(list, d, d2, 4.0))) {
+        if (Double.isNaN(d4) && Double.isNaN(d4 = nearbyLakeLevel(list, d, d2))) {
             return Double.NaN;
         }
         return d4 + (double)RiverEngine.insetFor(NetworkTracer.b(d3, streamsConfig), streamsConfig);
     }
 
-    private static double a(List<Lake> list, double d, double d2, double d3) {
-        int n = (int)Math.floor(d);
-        int n2 = (int)Math.floor(d2);
-        int n3 = (int)Math.ceil(d3);
-        double d4 = Double.NaN;
-        for (Lake lake : list) {
-            block1: for (int i = -n3; i <= n3; ++i) {
-                for (int j = -n3; j <= n3; ++j) {
-                    if ((double)(j * j + i * i) > d3 * d3 || !lake.covers(n + j, n2 + i)) continue;
-                    if (Double.isNaN(d4) || (double)lake.level() < d4) {
-                        d4 = lake.level();
-                    }
-                    i = n3;
-                    continue block1;
-                }
-            }
+    private static double nearbyLakeLevel(List<Lake> lakes, double x, double z) {
+        int columnX = (int)Math.floor(x);
+        int columnZ = (int)Math.floor(z);
+        double level = Double.NaN;
+        for (Lake lake : lakes) {
+            if (lake.level() >= level) continue;
+            if (lake.touchesDisk(columnX, columnZ, 4)) level = lake.level();
         }
-        return d4;
+        return level;
     }
 
     private static double a(List<Lake> list, double d, double d2) {

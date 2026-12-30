@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /** 两层板块缓存：连接网可以读取基础板，基础板不会反过来等待连接网。 */
@@ -34,6 +35,30 @@ final class RiverPlateNetworks implements AutoCloseable {
     /** 整组引用在关服时摘除，避免并发地清掉命中的 value、却留下 key。 */
     private static final class Memo {
         volatile Object[] slots = new Object[18];
+        boolean publishedOnly;
+    }
+
+    /** 足迹外沿和湖口回查可能跨过最初枚举的板，或刚好在查询途中被淘汰。缺证时保留建筑。 */
+    boolean testPublished(BooleanSupplier test) {
+        var memo = openMemo();
+        boolean previous = memo.publishedOnly;
+        memo.publishedOnly = true;
+        try {
+            return test.getAsBoolean();
+        } catch (MissingPlate missing) {
+            return false;
+        } finally {
+            memo.publishedOnly = previous;
+        }
+    }
+
+    private static final class MissingPlate extends RuntimeException {
+        MissingPlate() { super(null, null, false, false); }
+    }
+
+    private static RiverNetwork published(RiverNetwork network) {
+        if (network == null) throw new MissingPlate();
+        return network;
     }
 
     /** 一次认领携带自己的来源。连接网补建基础邻板时仍能看到上层请求的目标。 */
@@ -65,7 +90,10 @@ final class RiverPlateNetworks implements AutoCloseable {
     }
 
     private RiverNetwork baseFor(PlateKey key, Request request) {
-        Object[] slots = openSlots();
+        Memo localMemo = openMemo();
+        if (localMemo.publishedOnly) return published(peekBase(key));
+        Object[] slots = localMemo.slots;
+        if (slots == null) throw closedFailure();
         if (key.equals(slots[16])) {
             var memo = (RiverNetwork) slots[17];
             if (request == null || connect || sharePreparedMemo(base, key, memo)) return memo;
@@ -89,7 +117,10 @@ final class RiverPlateNetworks implements AutoCloseable {
 
     private RiverNetwork networkFor(PlateKey key, Request request) {
         if (!connect) return baseFor(key, request);
-        Object[] slots = openSlots();
+        Memo localMemo = openMemo();
+        if (localMemo.publishedOnly) return published(peek(key));
+        Object[] slots = localMemo.slots;
+        if (slots == null) throw closedFailure();
         int index = (key.hashCode() * 0x9E3779B1 >>> 29) << 1;
         if (key.equals(slots[index])) {
             var memo = (RiverNetwork) slots[index + 1];
@@ -159,17 +190,16 @@ final class RiverPlateNetworks implements AutoCloseable {
         return base.restoreIfIdle(key, restored) ? RiverEngine.PLATE_RESTORED : RiverEngine.PLATE_MISSING;
     }
 
-    private Object[] openSlots() {
+    private Memo openMemo() {
         if (closed) throw closedFailure();
         Memo memo = local.get();
-        Object[] slots = memo.slots;
         if (closed) {
             // 允许线程恰好在关闭后完成 ThreadLocal 初始化，但不能再保留它的表。
             memo.slots = null;
             memos.remove(memo);
             throw closedFailure();
         }
-        return slots;
+        return memo;
     }
 
     @Override public void close() {

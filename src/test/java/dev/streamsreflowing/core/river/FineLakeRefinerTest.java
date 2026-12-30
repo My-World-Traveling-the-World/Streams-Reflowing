@@ -343,6 +343,24 @@ class FineLakeRefinerTest {
         assertEquals(4, counts.peakTargets);
     }
 
+    @Test void narrowFrontSpendsTheRemainingStepsOnTheNextWetRow() {
+        var window = new FineLakeRefiner.Window(64, 64, 41, 41, DOMAIN, 0);
+        int first = 19 * window.width() + 2;
+        int second = first + window.width();
+        boolean[] visited = new boolean[window.width() * window.height()];
+        visited[first] = visited[second] = true;
+        for (boolean ridge : new boolean[]{true, false}) {
+            var samples = new SingleLevelSamples((x, z) -> z != 124 ? 70 : ridge && x == 68 ? 60 : 42);
+            assertEquals(!ridge, samples.leaks(List.of(first, second), 6, visited, window, 60));
+            if (ridge) assertEquals(60, samples.height(68, 124));
+            var counts = new LakeLevelTrials.Counts();
+            samples.report(counts);
+            assertEquals(1, counts.probeRounds);
+            assertEquals(ridge ? 4 : 7, counts.groundRequests);
+            assertEquals(ridge ? 1 : 0, counts.reusedColumns);
+        }
+    }
+
     @Test void visitedShoreDoesNotSpendTheOnlyProbeOnAClosedPath() {
         var window = new FineLakeRefiner.Window(64, 64, 25, 25, DOMAIN, 0);
         int closed = 11 * window.width() + 2;
