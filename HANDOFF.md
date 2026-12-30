@@ -1,5 +1,28 @@
 # 河流开发指南与交接
 
+## 2026-12-30　原生菜单复测
+
+`StreamsUnifiedConfigScreen` 以七个分类呈现 71 个独立键。`StreamsConfigFiles` 从文件模板读取默认值，保存时只更新修改项，失败回滚已写的文件。`qualityPreset` 先迁移到 `terrainAccuracyLevel`，再由加载器刷新注释。配置总开关 `enabled` 管理开局和游玩两阶段，单独跳过开局可将 `startupRadiusChunks` 设为 0。
+
+JDK 21 离线 `test check remapJar planContractJar` 共 62 套件 299 项通过。独立客户端三档逻辑尺寸验证搜索、改值、缩放、保存重开和取消。新档实测 `startupRadiusChunks=140`、`maxRiverPlanY=140`、`gpuTerrainSampling=false`，144 个板块全部冷建完成，用时 149.433 秒，长城接续启动。[菜单与配置说明](docs/guide/configuration.md)
+
+同一种子 `-286747615445546` 两次冷建，按 `SR-LAKESTEP`、`SR-LAKE-REUSE` 和 `SR-PLATE-PHASES` 核对两块慢板。排队和运行包含在湖泊精采内，单位为秒。
+
+| 板块 | 样本 | 湖泊精采 | 其中排队 | 其中运行 | 整板耗时 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `(-5,3)` | 上轮 | 30.412 | 17.591 | 12.820 | 37.988 |
+| `(-5,3)` | 本轮 | 33.460 | 20.735 | 12.724 | 41.712 |
+| `(-6,4)` | 上轮 | 12.158 | 1.898 | 10.258 | 13.150 |
+| `(-6,4)` | 本轮 | 12.782 | 2.119 | 10.662 | 14.174 |
+
+两轮均由 `(-6,4)` 收尾。末板完成到长城首次 `ROOT_CACHE_MISS` 日志间隔约 19 秒和 20 秒，按日志整秒计。144 块板的河段数及湖泊数逐板吻合。
+
+已备份并替换 WAYFARING 启用包 `streamsreflowing-2.12.8-fix19.jar`，SHA-256 `397855a43a47438c0922287aca4ecee5a64b947fe5e96608bbbf31b2bb3318fc`。复核 524 个启用包，仅河流、长城、道路三包发生变化。
+
+## 2026-12-30　配置入口精简
+
+Mod Menu 直接打开现用配置界面。清退旧列表页面、工厂重定向和旧页面专用文本解析，保留质量预设读入及迁移。离线构建及 292 项回归通过。
+
 ## 2026-12-29　清理跨档引用
 
 `StreamBiomeBridge` 将地表温度探针、河流群系和生物表绑定到同一个 `RiverEngine`。在世界引擎登记后才发布探针，清雪任务按引擎身份补齐群系。卸载只清理同一实例，停止时清空全部绑定。修复前 `clearActive` 后三项仍可达。同种子交替注册、旧实例迟到、旧清雪任务晚到与退出清空均有回归。[测试](src/test/java/dev/streamsreflowing/worldgen/StreamBiomeBridgeTest.java)

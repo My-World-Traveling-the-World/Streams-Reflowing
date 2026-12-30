@@ -37,8 +37,7 @@
     "StreamsCreateWorldScreenMixin",
     "StreamsCreateWorldLayoutMixin",
     "StreamsLoadingNoticeMixin",
-    "StreamsLoadingProgressMixin",
-    "StreamsModMenuMixin"
+    "StreamsLoadingProgressMixin"
   ],
   "injectors": {
     "defaultRequire": 1

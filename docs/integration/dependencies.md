@@ -45,7 +45,7 @@
 | `DistantHorizonsApi-7.2.0.jar` | `7.2.0` | 编译 `DistantHorizonsCompat` LOD 方块覆盖事件 |
 | `sable-fabric-1.21.1-2.0.6.jar` | `2.0.6` | 编译 `SableFlowCompat` 与 `SableFlowCore`（含内置提取的 `sable-companion-fabric-1.21.1-1.6.0.jar`） |
 | `sablebeyond-fabric-1.21.1-v0.5.0.jar` | `v0.5.0` | 编译期/Mixin 验证（运行时由 `StreamsMixinPlugin` 按 `sable_beyond >= 0.5` 条件加载） |
-| `com.terraformersmc:modmenu` | `11.0.4` | 编译 `StreamsModMenu` 与 `StreamsModMenuMixin` |
+| `com.terraformersmc:modmenu` | `11.0.4` | 编译 `StreamsModMenu` |
 
 ---
 

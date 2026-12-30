@@ -1,0 +1,59 @@
+package dev.streamsreflowing.fabric;
+
+import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class StreamsConfigFilesTest {
+    @TempDir Path directory;
+
+    @Test void openingAndCancellingDoNotCreateOrMigrateFiles() throws IOException {
+        assertTrue(StreamsConfigFiles.read(directory).isEmpty());
+        StreamsConfigFiles.write(directory, Map.of());
+        try (var contents = Files.list(directory)) {
+            assertEquals(0, contents.count());
+        }
+        Path file = directory.resolve(StreamsConfigFabric.FILE_NAME);
+        String legacy = "qualityPreset=HIGH\nvegetation=-1\n";
+        Files.writeString(file, legacy);
+        assertEquals("HIGH", StreamsConfigFiles.read(directory).get("terrainAccuracyLevel"));
+        assertEquals(legacy, Files.readString(file));
+        StreamsConfigFabric.refreshComments(file, StreamsConfigFabric.defaultFileContents());
+        assertEquals("HIGH", StreamsConfigFiles.read(directory).get("terrainAccuracyLevel"));
+        assertFalse(Files.readString(file).contains("qualityPreset="));
+        Files.writeString(file, legacy + "terrainAccuracyLevel=LOW\n");
+        StreamsConfigFabric.refreshComments(file, StreamsConfigFabric.defaultFileContents());
+        assertEquals("LOW", StreamsConfigFiles.read(directory).get("terrainAccuracyLevel"));
+    }
+
+    @Test void saveChangesOnlyTheCorrectPropertiesAndPreservesExternalEdits() throws IOException {
+        Path common = directory.resolve(StreamsConfigFabric.FILE_NAME);
+        Path client = directory.resolve(StreamsConfigFabric.FILE_NAME_CLIENT);
+        Path prewarm = directory.resolve(StreamsPrewarmConfig.FILE_NAME);
+        Files.writeString(common, "# 用户注释\r\n generateStreams = true\r\ngenerateStreams:true\r\nextra=1\r\n");
+        Files.writeString(client, "streamBubbles=1\n");
+        Files.writeString(prewarm, "# 保留\nruntimeStrideChunks=128\nstartupSamplerThreads=0\n");
+        StreamsConfigFiles.read(directory);
+        Files.writeString(common, Files.readString(common).replace("extra=1", "extra=2"));
+        StreamsConfigFiles.write(directory, Map.of("generateStreams", "false", "streamBubbles", "0", "maxRiverPlanY", "-9"));
+        assertEquals("# 用户注释\r\ngenerateStreams=false\r\ngenerateStreams=false\r\nextra=2\r\n", Files.readString(common));
+        assertEquals("streamBubbles=0\n", Files.readString(client));
+        assertEquals("# 保留\nruntimeStrideChunks=128\nstartupSamplerThreads=0\nmaxRiverPlanY=-9\n", Files.readString(prewarm));
+        assertEquals("-9", StreamsConfigFiles.read(directory).get("maxRiverPlanY"));
+    }
+
+    @Test void failureToReadOneFileDoesNotPublishEarlierChanges() throws IOException {
+        Path common = directory.resolve(StreamsConfigFabric.FILE_NAME);
+        Files.writeString(common, "generateLakes=true\n");
+        Files.createDirectory(directory.resolve(StreamsPrewarmConfig.FILE_NAME));
+        assertThrows(IOException.class, () -> StreamsConfigFiles.write(directory,
+                Map.of("generateLakes", "false", "enabled", "false")));
+        assertEquals("generateLakes=true\n", Files.readString(common));
+    }
+}

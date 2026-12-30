@@ -133,7 +133,7 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 
 | 配置键 | 默认值 | 范围 | 说明 |
 | --- | --- | --- | --- |
-| `enabled` | `true` | `true` / `false` | 开局预热总开关；设为 `false` 时跳过出生点预热（向长城/道路报告 `DISABLED`） |
+| `enabled` | `true` | `true` / `false` | 开局与游玩预热总开关。设为 `false` 时向长城和道路报告 `DISABLED` |
 | `runtimeEnabled` | `true` | `true` / `false` | 游玩期间后台河网规划总开关（不影响开局预热） |
 | `gpuTerrainSampling` | `false` | `true` / `false` | **PlainCraft 策略默认关闭**：将 OpenCL 保留给 C2ME 与 RoadWeaver |
 | `startupRadiusChunks` | `128` | `0..8192` | 开局在出生点周围预热的精确河网半径（区块，仅建水文板块，不生成 MC 区块）；`0` 关闭，受 `MAX_PREWARM_PLATES = 300_000` 保护 |
@@ -167,16 +167,14 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 
 ## 五、游戏内配置界面（`StreamsUnifiedConfigScreen`）
 
-可通过 **Mod Menu → StreamsReflowing** 或 **创建新世界 → 游戏页签 →「河流重流设置」** 打开两页式统一设置界面：
+从 Mod Menu 或创建世界的游戏页签打开设置。河流与湖泊、河道形态、群系与植被、水流与生物、预热与性能、粒子与声音、提示与兼容七个分类共 71 项。常用页的六个快捷项与原分类共用草稿。搜索支持配置键，切换分类或调整窗口大小可继续编辑，确认保存后写回有变更的文件。
 
-- **第 1 页（游戏与预热范围）**：`generateStreams`、`terrainAccuracyLevel`、`gpuTerrainSampling`、`boatsFloatOnFlowingWater`、`streamBubbles`、`particlesOnVanillaWater`、`streamDebris`、`loadingNotice`、`runtimeEnabled`、`startupRadiusChunks`、`runtimeRadiusChunks`。
-- **第 2 页（性能与调度）**：`enabled`、`runtimeStrideChunks`、`runtimeScanIntervalTicks`、`startupSamplerThreads`、`runtimeSamplerThreads`、`startupPlateWorkers`、`maxRiverPlanY`。
+`enabled` 同时控制开局和游玩期预热。只想跳过出生点预热时，保留 `enabled=true` 并设置 `startupRadiusChunks=0`。游玩期预热还需要 `runtimeEnabled=true` 和大于零的 `runtimeRadiusChunks`。河流水面或河床高度上限由 `maxRiverPlanY` 控制，默认 140 格。
 
-> [!TIP]
-> 重扫间隔支持 `20..1200` tick，河流高度支持 `-64..3200`。切换页面保留编辑值，点击完成后保存。
+![河流设置](config-screen.png)
 
-## 六、历史配置键核对
+## 六、配置入口与采样后端
 
-当前加载器只读取本页列出的正式键。独立审查列出的 15 个历史键均无读取方，分别是 `watershedSize`、`terrainFit`、`adaptiveGridRead`、`legacyStreamShaping`、`minLengthScope`、`widthFollowsSlope`、`widthFollowsClimate`、`widthVariation`、`depthFollowsTerrain`、`bendAsymmetry`、`channelBars`、`deltaMouths`、`bankFeatures`、`riverSeamAgreement`、`convergeSpills`。保留这些键不会改变当前生成结果。
+Mod Menu 和创建世界按钮都直接打开 `StreamsUnifiedConfigScreen`。河流和湖泊分别受 `generateStreams` 和 `generateLakes` 控制。板块大小由 `plateSize` 或质量预设决定。
 
-`generateRivers` 同样不是可保存的配置键。代码中的同名方法返回 `generateStreams || generateLakes`，实际开关应分别修改 `generateStreams` 与 `generateLakes`。板块大小由 `plateSize` 或质量预设决定，历史的 `watershedSize` 不参与计算。本轮只核对读取路径，玩家配置文件由玩家继续维护。
+`gpuTerrainSampling=false` 时粗网格与精确锚点均回到地形采样器。整合包中的 AutoTune 在启用性能保护时会在启动阶段写回 `false`。C2ME 和 RoadWeaver 的 OpenCL 开关各自独立。

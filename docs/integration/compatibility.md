@@ -19,7 +19,7 @@ Streams Reflowing 针对常见世界生成、LOD 渲染、水体物理与多线�
 | **Flowing Fluids** | API 流体豁免 + 专用流态水方块 | `FlowingFluidsCompat`、`StreamFluids` | `bakedFluidWhenFlowingFluids=true` |
 | **Physics Mod** | 关闭冲突的水体流动动画字段 | `PhysicsModCompat` | `physicsModWater=1` |
 | **ReTerraForged** | 地形/河面高度与流场底层桥接 | `RTFBridge`、`RTFFlowUnderlay`、`RTFFlowClientSweep` | `reterraforgedCompat=true` |
-| **Mod Menu** | 配置界面工厂覆盖 | `StreamsModMenu`、`StreamsModMenuMixin` | 始终指向 `StreamsUnifiedConfigScreen` |
+| **Mod Menu** | 配置界面工厂 | `StreamsModMenu` | 直接打开 `StreamsUnifiedConfigScreen` |
 
 ---
 

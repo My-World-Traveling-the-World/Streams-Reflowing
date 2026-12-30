@@ -60,8 +60,8 @@ public record StreamsPrewarmConfig(
 
     public static final int MAX_PREWARM_PLATES = 300_000;
     private static final Logger LOGGER = LoggerFactory.getLogger("PlainCraft Streams Safety");
-    private static final String FILE_NAME = "plaincraft-streams-prewarm.properties";
-    private static final String DEFAULT_FILE = """
+    public static final String FILE_NAME = "plaincraft-streams-prewarm.properties";
+    public static final String DEFAULT_FILE = """
             # PlainCraft Streams Reflowing prewarm configuration.
             # Restart the game or server after changing this file.
             enabled=true
@@ -115,7 +115,7 @@ public record StreamsPrewarmConfig(
         return current;
     }
 
-    public static StreamsPrewarmConfig reload() {
+    public static synchronized StreamsPrewarmConfig reload() {
         Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
         try {
             Files.createDirectories(path.getParent());

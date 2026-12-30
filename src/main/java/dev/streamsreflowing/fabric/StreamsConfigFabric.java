@@ -22,21 +22,18 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.FileAttribute;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.fabricmc.loader.api.FabricLoader;
 
 public final class StreamsConfigFabric {
-    private static final String FILE_NAME = "streamsreflowing.properties";
-    private static final String FILE_NAME_CLIENT = "streamsreflowing-client.properties";
+    static final String FILE_NAME = "streamsreflowing.properties";
+    static final String FILE_NAME_CLIENT = "streamsreflowing-client.properties";
     private static final String K_GENERATE_STREAMS = "generateStreams";
     private static final String K_GENERATE_LAKES = "generateLakes";
     private static final String K_QUALITY_PRESET = "terrainAccuracyLevel";
@@ -225,7 +222,7 @@ public final class StreamsConfigFabric {
     private StreamsConfigFabric() {
     }
 
-    public static void load() {
+    public static synchronized void load() {
         try {
             Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
             if (!Files.exists(path, new LinkOption[0])) {
@@ -320,47 +317,7 @@ public final class StreamsConfigFabric {
         }
     }
 
-    public static List<String[]> snapshotOrdered(boolean clientFile) {
-        ArrayList<String[]> out = new ArrayList<String[]>();
-        try {
-            Path path = FabricLoader.getInstance().getConfigDir().resolve(clientFile ? FILE_NAME_CLIENT : FILE_NAME);
-            if (Files.exists(path, new LinkOption[0])) {
-                StringBuilder comment = new StringBuilder();
-                String section = clientFile ? "PARTICLES & SOUND" : "GENERAL";
-                for (String line : Files.readAllLines(path)) {
-                    String t = line.trim();
-                    if (t.isEmpty()) {
-                        comment.setLength(0);
-                        continue;
-                    }
-                    if (t.startsWith("#")) {
-                        String body = t.substring(1).trim();
-                        if (body.startsWith("=====")) {
-                            section = body.replace("=", "").trim();
-                            comment.setLength(0);
-                            continue;
-                        }
-                        if (comment.length() > 0) {
-                            comment.append('\n');
-                        }
-                        comment.append(body);
-                        continue;
-                    }
-                    int eq = t.indexOf(61);
-                    if (eq > 0) {
-                        out.add(new String[]{t.substring(0, eq).trim(), t.substring(eq + 1).trim(), comment.toString(), section});
-                    }
-                    comment.setLength(0);
-                }
-            }
-        }
-        catch (Exception exception) {
-            // empty catch block
-        }
-        return out;
-    }
-
-    public static void setValues(Map<String, String> common, Map<String, String> client) {
+    public static synchronized void setValues(Map<String, String> common, Map<String, String> client) {
         try {
             if (common != null && !common.isEmpty()) {
                 StreamsConfigFabric.editProperties(FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME), common);
@@ -376,7 +333,7 @@ public final class StreamsConfigFabric {
         StreamsConfigFabric.recordDigests();
     }
 
-    private static void refreshComments(Path path, String template) throws IOException {
+    static void refreshComments(Path path, String template) throws IOException {
         String current = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
         if (current.contains("# Perf:")) {
             return;
@@ -388,6 +345,9 @@ public final class StreamsConfigFabric {
             if (t.isEmpty() || t.startsWith("#") || eq <= 0) continue;
             existing.put(t.substring(0, eq).trim(), t.substring(eq + 1).trim());
         }
+        // Populate the canonical key before the new template supplies its MEDIUM default.
+        String oldPreset = existing.remove(K_QUALITY_PRESET_LEGACY);
+        if (oldPreset != null) existing.putIfAbsent(K_QUALITY_PRESET, oldPreset);
         StreamsConfigFabric.writeDefaults(path, template);
         if (!existing.isEmpty()) {
             StreamsConfigFabric.editProperties(path, existing);
@@ -395,7 +355,6 @@ public final class StreamsConfigFabric {
     }
 
     private static void migrateFile(Path path, Properties props, Path clientPath, Properties clientProps) throws IOException {
-        boolean dropLegacy;
         LinkedHashMap<String, String> fix = new LinkedHashMap<String, String>();
         StreamsConfigFabric.canon(props, fix, K_GENERATE_STREAMS, Boolean.toString(generateStreams));
         StreamsConfigFabric.canon(props, fix, K_GENERATE_LAKES, Boolean.toString(generateLakes));
@@ -448,12 +407,11 @@ public final class StreamsConfigFabric {
         StreamsConfigFabric.appendIfMissing(props, fix, K_MOBS_HOLD_IN_CURRENT, mobsHoldInCurrent);
         StreamsConfigFabric.appendIfMissing(props, fix, K_MOBS_DRIFT_IN_CURRENT, mobsDriftInCurrent);
         StreamsConfigFabric.appendIfMissing(props, fix, K_UNDERWATER_FLORA_BIOME_BLACKLIST, underwaterFloraBiomeBlacklist);
-        boolean bl = dropLegacy = props.getProperty(K_QUALITY_PRESET_LEGACY) != null;
-        if (!fix.isEmpty() || dropLegacy) {
+        if (!fix.isEmpty()) {
             StreamsConfigFabric.editProperties(path, fix);
-            if (dropLegacy) {
-                StreamsConfigFabric.removeKeyLine(path, K_QUALITY_PRESET_LEGACY);
-            }
+        }
+        if (props.containsKey(K_QUALITY_PRESET_LEGACY)) {
+            StreamsConfigFabric.removeKeyLine(path, K_QUALITY_PRESET_LEGACY);
         }
         LinkedHashMap<String, String> cfix = new LinkedHashMap<String, String>();
         StreamsConfigFabric.canon(clientProps, cfix, K_STREAM_BUBBLES, Integer.toString(streamBubbles));
@@ -492,20 +450,11 @@ public final class StreamsConfigFabric {
     }
 
     private static void editProperties(Path path, Map<String, String> values) throws IOException {
-        Object text = Files.exists(path, new LinkOption[0]) ? Files.readString(path, StandardCharsets.UTF_8) : "";
-        for (Map.Entry<String, String> e : values.entrySet()) {
-            String line = e.getKey() + "=" + e.getValue();
-            Pattern keyLine = Pattern.compile("(?m)^" + Pattern.quote(e.getKey()) + "\\s*=.*$");
-            if (keyLine.matcher((CharSequence)text).find()) {
-                text = keyLine.matcher((CharSequence)text).replaceFirst(Matcher.quoteReplacement(line));
-                continue;
-            }
-            text = (String)text + (((String)text).endsWith("\n") || ((String)text).isEmpty() ? "" : "\n") + line + "\n";
-        }
+        String text = Files.exists(path) ? Files.readString(path, StandardCharsets.UTF_8) : "";
         if (path.getParent() != null) {
             Files.createDirectories(path.getParent(), new FileAttribute[0]);
         }
-        Files.writeString(path, (CharSequence)text, StandardCharsets.UTF_8, new OpenOption[0]);
+        Files.writeString(path, StreamsConfigFiles.patch(text, values), StandardCharsets.UTF_8);
     }
 
     private static void writeDefaults(Path path, String contents) {
@@ -522,7 +471,7 @@ public final class StreamsConfigFabric {
         }
     }
 
-    private static String defaultFileContents() {
+    static String defaultFileContents() {
         StringBuilder sb = new StringBuilder();
         sb.append("# Streams Reflowing -- Fabric configuration\n");
         sb.append("# Plain key=value properties. Edit and restart to apply (no hot reload on Fabric).\n");
@@ -906,7 +855,7 @@ public final class StreamsConfigFabric {
         return sb.toString();
     }
 
-    private static String defaultClientFileContents() {
+    static String defaultClientFileContents() {
         StringBuilder sb = new StringBuilder();
         sb.append("# Streams Reflowing -- Fabric CLIENT configuration (particles / rendering)\n");
         sb.append("# These render on your client only; they have no effect on world generation and are read-but-unused\n");
@@ -1364,7 +1313,7 @@ public final class StreamsConfigFabric {
         }
     }
 
-    private static void recordDigests() {
+    static void recordDigests() {
         Path dir = FabricLoader.getInstance().getConfigDir();
         LOADED_DIGEST.put(FILE_NAME, StreamsConfigFabric.digestOf(dir.resolve(FILE_NAME)));
         LOADED_DIGEST.put(FILE_NAME_CLIENT, StreamsConfigFabric.digestOf(dir.resolve(FILE_NAME_CLIENT)));
