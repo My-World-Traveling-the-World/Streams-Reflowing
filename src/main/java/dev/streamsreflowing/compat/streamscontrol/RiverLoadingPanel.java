@@ -89,7 +89,7 @@ public record RiverLoadingPanel(Component heading, Component primary, Component 
     public static Row sampling(Snapshot s) {
         var config = s.config();
         if (config == null) return row("sampling", "reading");
-        return row("sampling", config.gpuTerrainSampling() ? "auto" : "cpu", number(config.startupRadiusChunks()));
+        return row("sampling", "cpu", number(config.startupRadiusChunks()));
     }
 
     public static Row workers(Snapshot s) {

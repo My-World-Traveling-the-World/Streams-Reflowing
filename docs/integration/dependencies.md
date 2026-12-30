@@ -27,11 +27,9 @@
 
 ---
 
-## 二、内嵌运行期库（Jar-in-Jar）
+## 二、地形采样
 
-`build.gradle` 通过 Fabric Loom 的 `include(...)` 将以下库打包进成品 JAR 的 `META-INF/jars`：
-
-- `org.lwjgl:lwjgl-opencl:3.3.3`（`transitive = false`）：供可选的 OpenCL GPU 地形采样层（`StreamsExactOpenCLBackend` / `OpenCLBridge`）使用。
+河流在 CPU 采样池完成网格与湖泊取高。发行包已经移除原先内嵌的 `lwjgl-opencl`。道路与 C2ME 独立提供各自的 OpenCL 依赖。
 
 ---
 

@@ -26,7 +26,7 @@
 ### 🏛️ 架构与原理
 - [系统架构概览](architecture/overview.md) — 核心包结构、模块职责与数据流向
 - [生命周期管理](architecture/lifecycle.md) — 开局两阶段预热、运行期扫描错峰、写盘退让与卸载隔离
-- [性能与缓存机制](architecture/performance.md) — `PlateRiverCache`、`FileNetworkStore` v29、`StreamsRuntimeLoadPolicy` 滞回调度与 OpenCL 策略
+- [性能与缓存机制](architecture/performance.md) — `PlateRiverCache`、`FileNetworkStore` v29、`StreamsRuntimeLoadPolicy` 滞回调度与湖泊精采队列
 
 ### 🛠️ 构建与维护
 - [构建与测试](development/building.md) — JDK 21、Gradle 9.4.1、`plaincraft-worldgen-api`、`compat-inputs` 与 115 项 JUnit 测试

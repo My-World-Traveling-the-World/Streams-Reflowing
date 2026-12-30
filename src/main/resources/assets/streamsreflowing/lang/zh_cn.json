@@ -107,8 +107,6 @@
   "streamsreflowing.configuration.startupPlateWorkers.help": "同时处理的流域板块数，设为 0 自动分配。",
   "streamsreflowing.configuration.runtimeSamplerThreads": "后台采样线程",
   "streamsreflowing.configuration.runtimeSamplerThreads.help": "游玩时处理地形采样的工作线程数。",
-  "streamsreflowing.configuration.gpuTerrainSampling": "GPU 地形采样",
-  "streamsreflowing.configuration.gpuTerrainSampling.help": "尝试 OpenCL 采样，校验失败会回退到 CPU。整合包自动调优可能在启动时覆盖此项。",
   "streamsreflowing.configuration.fastChunkLoading": "快速区块加载",
   "streamsreflowing.configuration.fastChunkLoading.help": "区块等待河网数据时，允许其他区块继续生成。",
   "streamsreflowing.configuration.widthScale": "河宽倍率",
@@ -295,7 +293,6 @@
   "plaincraft.streams.loading_progress.panel.missing": "未就绪",
   "plaincraft.streams.loading_progress.panel.missingDetail": "共 %s 块，含失败板块",
   "plaincraft.streams.loading_progress.panel.reading": "正在读取配置",
-  "plaincraft.streams.loading_progress.panel.auto": "允许 GPU 加速   |   预热半径 %s 区块",
   "plaincraft.streams.loading_progress.panel.cpu": "CPU 地形采样   |   预热半径 %s 区块",
   "plaincraft.streams.loading_progress.panel.active": "构建 %s / %s   |   采样上限 %s",
   "plaincraft.streams.loading_progress.panel.limits": "构建上限 %s   |   采样上限 %s"

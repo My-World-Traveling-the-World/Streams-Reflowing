@@ -40,7 +40,6 @@ flowchart TB
         Prewarm["StreamsPrewarmService & RuntimePrewarmQueue"]
         Policy["StreamsRuntimeLoadPolicy & SamplerModeController"]
         Bridge["PlainCraftRoadWeaverBridge / RiverPreviewProvider"]
-        GPU["gpu.* (OpenCL 精确采样 · MIT)"]
     end
 
     Entry --> RPA
@@ -57,7 +56,6 @@ flowchart TB
     Engine --> Plate
     Engine --> Query
     Engine --> Preview
-    Grid --> GPU
 ```
 
 ---
@@ -71,12 +69,12 @@ flowchart TB
 | `dev.streamsreflowing.core.plate` | `PlateLattice`、`PlateDomain`、`PlateKey` | 基于随机种子的抖动流域板块网格映射 |
 | `dev.streamsreflowing.core.river` | `PlatePriorityFlood`、`NetworkTracer`、`NearestRiverIndex`、`FineLakeRefiner` | 优先队列填洼（`DoubleMinHeap`）、河网追踪、空间桶流式去重索引与湖泊精细化 |
 | `dev.streamsreflowing.core.cache` | `PlateRiverCache`、`NetworkStore` | 世界内板块构建去重、超时保底、异步认领与内存淘汰缓存 |
-| `dev.streamsreflowing.core.grid` | `LowResGrid` | 粗/精混合地形采样网格，支持后台限流与（可选）OpenCL 批采样 |
+| `dev.streamsreflowing.core.grid` | `LowResGrid` | 粗/精混合地形采样网格，支持后台限流与 CPU 分批采样 |
 | `dev.streamsreflowing.worldgen` | `StreamsWorldgen`、`GenerationRiverRouting`、`ChunkStepDefer`、`StreamPrefetcher`、`FileNetworkStore` | 主世界绑定、随机态路由、区块让路、预取车道与 `.srn` 磁盘持久化 |
 | `dev.streamsreflowing.worldgen.bank` | `BankStyle`、`BankFeature`、`BankStyleLoader`、`BankFeatureLoader` | 45 套内置河岸样式与用户/数据包自定义换皮及地物规则 |
 | `dev.streamsreflowing.flow` | `StreamFlowGrid`、`ClientFlowGrids`、`RawFlowTileStore`、`MobFlowOverrides` | 区块级下游流向网格、服务端到客户端网络同步与实体豁免列表 |
 | `dev.streamsreflowing.compat` | `StreamsPlanProvider`、`WorldBoundRiverSession`、`RiverPreviewProvider`、`SableFlowCore` | `RiverPlanApi` 提供方、世界卸载守卫、远景注册及 Sable/FlowingFluids/PhysicsMod 兼容 |
-| `dev.streamsreflowing.compat.streamscontrol` | `StreamsPrewarmService`、`RiverStartupReadiness`、`RiverStartupSession`、`StreamsRuntimeLoadPolicy` | 开局/运行期预热、就绪广播门、自适应线程限流、统一设置界面与 OpenCL 层 |
+| `dev.streamsreflowing.compat.streamscontrol` | `StreamsPrewarmService`、`RiverStartupReadiness`、`RiverStartupSession`、`StreamsRuntimeLoadPolicy` | 开局/运行期预热、就绪广播门、自适应线程限流、统一设置界面 |
 | `dev.streamsreflowing.command` | `StreamsCommands`、`RegenPending`、`WelcomedPlayers` | 5 个 `/streams` 诊断与重生成指令、欢迎信息持久化 |
 | `dev.streamsreflowing.fabric` | `StreamsReflowingFabric`、`StreamsConfigFabric`、`fabric.mixin.*` | Fabric 入口、配置管理与热监听、生物群系/流体/高度门控/加载界面 Mixin |
 

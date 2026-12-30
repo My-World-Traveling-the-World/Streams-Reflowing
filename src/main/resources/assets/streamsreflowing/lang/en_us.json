@@ -110,8 +110,6 @@
   "streamsreflowing.configuration.startupPlateWorkers.help": "Watersheds to process in parallel. Set to 0 for automatic selection.",
   "streamsreflowing.configuration.runtimeSamplerThreads": "Background samplers",
   "streamsreflowing.configuration.runtimeSamplerThreads.help": "Limit terrain sampling threads during play.",
-  "streamsreflowing.configuration.gpuTerrainSampling": "GPU terrain sampling",
-  "streamsreflowing.configuration.gpuTerrainSampling.help": "Use validated OpenCL sampling with CPU fallback. Modpack tuning can override this on startup.",
   "streamsreflowing.configuration.fastChunkLoading": "Fast chunk loading",
   "streamsreflowing.configuration.fastChunkLoading.help": "Let other chunks progress while waiting for river plans.",
   "streamsreflowing.configuration.widthScale": "Width multiplier",
@@ -307,7 +305,6 @@
   "plaincraft.streams.loading_progress.panel.missing": "Not ready",
   "plaincraft.streams.loading_progress.panel.missingDetail": "%s plates, including failures",
   "plaincraft.streams.loading_progress.panel.reading": "Reading settings",
-  "plaincraft.streams.loading_progress.panel.auto": "GPU allowed   |   Radius %s chunks",
   "plaincraft.streams.loading_progress.panel.cpu": "CPU terrain   |   Radius %s chunks",
   "plaincraft.streams.loading_progress.panel.active": "Builders %s / %s   |   Sampler limit %s",
   "plaincraft.streams.loading_progress.panel.limits": "Builder limit %s   |   Sampler limit %s"

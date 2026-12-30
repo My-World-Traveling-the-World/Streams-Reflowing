@@ -46,7 +46,7 @@
 当 `startupSamplerThreads=0` / `startupPlateWorkers=0` 时，自动依据 `availableProcessors` 与 `maxMemory` 计算并发预算：
 - 保留系统余量（`>=12` 核留 `2` 核，`>=6` 核留 `1` 核）；
 - 结合堆内存约束（`<=4 GiB` 最多 `max(2, cores/3)`；大内存按 `(heapGiB - 2) * 3` 上限 `64`）确定 `samplerThreads`；
-- 自动设定 `plateWorkers = clamp((samplerThreads + 1) / 2, 2, 12)`，保证 OpenCL/CPU 采样队列不饥饿。
+- 自动设定 `plateWorkers = clamp((samplerThreads + 1) / 2, 2, 12)`，让多块板并行向 CPU 采样池提交任务。
 
 ### 2. 运行期线程池与迟滞窗口
 - `RUNTIME_EXECUTOR` 最大线程数上限 `hardMaximumThreads() = clamp(processors / 3, 1, 8)`。
@@ -54,9 +54,8 @@
 
 ---
 
-## 四、OpenCL GPU 采样层策略
+## 四、开局湖泊精采
 
-- 内嵌层源自 RoadWeaver OpenCL 精确高度采样内核（`StreamsExactOpenCLBackend` + `StreamsExactHeightKernel.cl` + `lwjgl-opencl 3.3.3`）。
-- 在 `StreamsGpuTerrainSampler.isAvailable()` 入口首先检查 `StreamsPrewarmConfig.current().gpuTerrainSampling()`：
-  - 默认 `false`，直接短路返回 CPU 采样路径，**零反射探测、零上下文创建**；
-  - 开启后仅针对非海洋格（跳过 `OCEAN_SKIP_HEIGHT = -1000.0`）进行批采样，当 GPU 不可用或发生异常时自动平滑回退 CPU。
+`SingleLevelSamples` 逐圈等待本圈所有高度返回，才能识别下一圈。开局与其他板的粗网格共用采样池。`LowResGrid` 先比较任务优先级和玩家距离，再按入队顺序安排同级任务。湖泊精采从第一圈开始最多提前 `16 × 采样池宽度` 个位置，排序值相同由先入队的任务先执行。采样池内的嵌套请求由当前线程完成，避免等待自己。
+
+`SR-LAKE-REUSE` 中的 `waveQueueMs` 和 `waveRunMs` 分别记录排队和执行。比较整轮耗时请用 `Streams startup prewarm complete` 的 `elapsedMs`，并核对板数及缓存命中。

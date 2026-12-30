@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamsConfigDraftTest {
     @Test void everyLoaderKeyHasOneEditorAndBothLanguages() throws IOException {
         var draft = new StreamsConfigDraft(Map.of());
-        assertEquals(71, draft.all().size());
+        assertEquals(70, draft.all().size());
         assertEquals(StreamsConfigFiles.defaults().keySet(),
                 draft.all().stream().map(field -> field.key).collect(Collectors.toSet()));
         assertTrue(draft.changes().isEmpty());

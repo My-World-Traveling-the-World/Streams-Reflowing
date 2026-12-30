@@ -19,10 +19,9 @@
 
 ---
 
-### 3. 为什么模组默认关闭 `gpuTerrainSampling`（OpenCL GPU 采样）？我可以手动开启吗？
+### 3. 旧配置中的 `gpuTerrainSampling` 怎么处理？
 
-- PlainCraft 整合包策略在 `StreamsPrewarmConfig` 中将 `gpuTerrainSampling` 默认设为 `false`，将 OpenCL 硬件资源优先保留给 **C2ME** 与 **RoadWeaver**，同时规避部分显卡驱动（如特定 AMD 驱动下并发 OpenCL 引发的驱动挂起 / `0xC0000005` 异常）风险。
-- 如确需测试，可在 `config/plaincraft-streams-prewarm.properties` 中设置 `gpuTerrainSampling=true`。注意在包含 `plaincraft-autotune` 的整合包中，预启动阶段可能会依据整包策略重置该值。
+新版直接使用 CPU 采样池，加载旧文件时跳过此键。可保留原文件，也可移除此行。调整河网并发请使用预热与性能页的采样线程及并行建板数。道路和 C2ME 的 GPU 选项分别在各自的设置中管理。
 
 ---
 

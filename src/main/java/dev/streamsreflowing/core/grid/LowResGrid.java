@@ -35,6 +35,8 @@ public final class LowResGrid {
     private static final int PARALLEL_CELLS = 4096;
     // 不规则板边只给采样池提交有效列，短批次间仍能插入有逐圈依赖的长洪泛。
     private static final int GRID_BATCHES_PER_WORKER = 4;
+    // 单圈最多提前四块粗格的任务量。排在窗口之前的行带即使连续遇到新洪泛也会先执行。
+    private static final int FLOOD_ADVANCE_PER_WORKER = 4 * GRID_BATCHES_PER_WORKER;
     private static final AtomicInteger g = new AtomicInteger();
     private static volatile int[] h = new int[0];
     private static final ThreadLocal<long[]> i = ThreadLocal.withInitial(() -> new long[]{Long.MAX_VALUE});
@@ -414,7 +416,7 @@ public final class LowResGrid {
         runBands(n, rowBand, false, 1);
     }
 
-    private static void runBands(int n, RowBand rowBand, boolean longFlood, int batchesPerWorker) {
+    private static void runBands(int n, RowBand rowBand, boolean prioritizeAtStartup, int batchesPerWorker) {
         if (n <= 0) {
             return;
         }
@@ -425,17 +427,18 @@ public final class LowResGrid {
         // 切分粒度跟随「当前 sampler 池的实际宽度」，不能写死硬件核数常量 c（= cores - 2）。
         // 预热结束后池宽常被压到 1~2，此时若仍切 min(c, n) 份，就是 N 份工作串行挤 1~2 个
         // 线程，白付队列与闩锁开销。上限仍用 c（满宽），下限 1，再按行数 n 收口。
-        int workers = Math.min(c, Math.min(LowResGrid.samplerWidth(), n));
+        int poolWidth = Math.min(c, LowResGrid.samplerWidth());
+        int workers = Math.min(poolWidth, n);
         if (workers <= 1) {
             rowBand.run(0, n);
             return;
         }
         int stride = Math.ceilDiv(n, workers * batchesPerWorker);
         int priority = LowResGrid.a();
-        // 开局长洪泛每一圈都依赖上一圈。让这些短任务先于下一批整板行带取数，
-        // 仍由原池限流；进世界后的玩家距离优先级和后台预取顺序照旧。
-        long distance = longFlood && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
-                ? -1L : i.get()[0];
+        // 只在同一优先级和玩家距离内提前。排序键在入队时固定，不随队列长度变化。
+        long distance = i.get()[0];
+        int advance = prioritizeAtStartup && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
+                ? poolWidth * FLOOD_ADVANCE_PER_WORKER : 0;
         if (priority == 0) {
             LowResGrid.a(c);
         }
@@ -444,7 +447,7 @@ public final class LowResGrid {
         for (int start = 0; start < n; ) {
             int from = start;
             int to = from + Math.min(stride, n - from);
-            var task = new PrioritizedTask(priority, distance, d.getAndIncrement(), () -> {
+            var task = new PrioritizedTask(priority, distance, d.getAndIncrement(), advance, () -> {
                 try {
                     rowBand.run(from, to);
                 } catch (Throwable cause) {
@@ -487,7 +490,7 @@ public final class LowResGrid {
         parallelForUneven(groups, sample, false);
     }
 
-    public static void parallelForUneven(int groups, IntConsumer sample, boolean longFlood) {
+    public static void parallelForUneven(int groups, IntConsumer sample, boolean prioritizeAtStartup) {
         int workers = Math.min(groups, samplerWidth());
         if (workers <= 1) {
             parallelFor(groups, sample);
@@ -498,7 +501,7 @@ public final class LowResGrid {
             for (int group = next.getAndIncrement(); group < groups; group = next.getAndIncrement()) {
                 sample.accept(group);
             }
-        }, longFlood, 1);
+        }, prioritizeAtStartup, 1);
     }
 
     public int worldX(int n) {
@@ -558,34 +561,32 @@ public final class LowResGrid {
         public void run(int var1, int var2);
     }
 
-    private static final class PrioritizedTask
-    implements Comparable<PrioritizedTask>,
-    Runnable {
-        private final int a;
-        private final long b;
-        private final long c;
-        private final Runnable d;
+    private static final class PrioritizedTask implements Comparable<PrioritizedTask>, Runnable {
+        private final int priority;
+        private final long distance;
+        private final long sequence;
+        private final long order;
+        private final Runnable task;
 
-        PrioritizedTask(int n, long l, long l2, Runnable runnable) {
-            this.a = n;
-            this.b = l;
-            this.c = l2;
-            this.d = runnable;
+        PrioritizedTask(int priority, long distance, long sequence, int advance, Runnable task) {
+            this.priority = priority;
+            this.distance = distance;
+            this.sequence = sequence;
+            this.order = sequence - advance;
+            this.task = task;
         }
 
         @Override
         public void run() {
-            this.d.run();
+            task.run();
         }
 
         @Override
-        public int compareTo(PrioritizedTask prioritizedTask) {
-            int n = Integer.compare(this.a, prioritizedTask.a);
-            if (n != 0) {
-                return n;
-            }
-            n = Long.compare(this.b, prioritizedTask.b);
-            return n != 0 ? n : Long.compare(this.c, prioritizedTask.c);
+        public int compareTo(PrioritizedTask other) {
+            int result = Integer.compare(priority, other.priority);
+            if (result == 0) result = Long.compare(distance, other.distance);
+            if (result == 0) result = Long.compare(order, other.order);
+            return result != 0 ? result : Long.compare(sequence, other.sequence);
         }
     }
 }

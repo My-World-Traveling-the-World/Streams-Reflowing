@@ -14,7 +14,7 @@ class ChunkPlanCacheTest {
         current.setAccessible(true);
         var previous = dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.current();
         var changed = new dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig(
-                previous.enabled(), previous.runtimeEnabled(), previous.gpuTerrainSampling(),
+                previous.enabled(), previous.runtimeEnabled(),
                 previous.startupRadiusChunks(), previous.runtimeRadiusChunks(), previous.runtimeStrideChunks(),
                 previous.runtimeScanIntervalTicks(), previous.startupSamplerThreads(),
                 previous.runtimeSamplerThreads(), previous.startupPlateWorkers(), previous.maxRiverPlanY() - 1);

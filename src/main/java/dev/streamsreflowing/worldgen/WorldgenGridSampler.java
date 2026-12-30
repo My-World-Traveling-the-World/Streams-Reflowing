@@ -1,23 +1,19 @@
 package dev.streamsreflowing.worldgen;
 
-import dev.streamsreflowing.compat.streamscontrol.StreamsGpuTerrainSampler;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import dev.streamsreflowing.worldgen.compat.RTFBridge;
-import net.minecraft.server.level.ServerLevel;
 
-/** 让逐列取高与 GPU 批采样共用同一份地形来源和海洋分类。 */
-class WorldgenGridSampler implements StreamsGpuTerrainSampler.ContextSource {
-    private final ServerLevel level;
+/** 让逐列取高与 批采样共用同一份地形来源和海洋分类。 */
+class WorldgenGridSampler implements TerrainSampler {
     private final TerrainSampler landHeight;
     private final TerrainSampler nativeHeight;
     private final boolean fastOceanSkip;
     private final RTFBridge.Handle rtf;
     private final RiverFlowField.BiomeClass biomeClass;
 
-    WorldgenGridSampler(ServerLevel level, TerrainSampler landHeight, TerrainSampler nativeHeight,
+    WorldgenGridSampler(TerrainSampler landHeight, TerrainSampler nativeHeight,
                         boolean fastOceanSkip, RTFBridge.Handle rtf, RiverFlowField.BiomeClass biomeClass) {
-        this.level = level;
         this.landHeight = landHeight;
         this.nativeHeight = nativeHeight;
         this.fastOceanSkip = fastOceanSkip;
@@ -54,12 +50,5 @@ class WorldgenGridSampler implements StreamsGpuTerrainSampler.ContextSource {
     @Override
     public double groundHeightExact(int x, int z) {
         return Double.isNaN(knownGridHeight(x, z)) ? nativeHeight.height(x, z) : OCEAN_SKIP_HEIGHT;
-    }
-
-    @Override
-    public StreamsGpuTerrainSampler.SamplerContext gpuContext() {
-        // 分段修正和 RTF 高度不能由原版海床计算代替。
-        if (rtf != null || landHeight != nativeHeight) return null;
-        return new StreamsGpuTerrainSampler.SamplerContext(level, landHeight, fastOceanSkip, biomeClass);
     }
 }

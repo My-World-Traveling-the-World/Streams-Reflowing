@@ -13,6 +13,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamsConfigFilesTest {
     @TempDir Path directory;
 
+    @Test void legacySamplerOptionDoesNotChangeRadiusOrHeightLimit() throws IOException {
+        Path file = directory.resolve(StreamsPrewarmConfig.FILE_NAME);
+        Files.writeString(file, "gpuTerrainSampling=true\nmaxRiverPlanY=140\nstartupRadiusChunks=177\n");
+        var settings = StreamsConfigFiles.read(directory);
+        assertFalse(settings.containsKey("gpuTerrainSampling"));
+        assertEquals("140", settings.get("maxRiverPlanY"));
+        assertEquals("177", settings.get("startupRadiusChunks"));
+        StreamsConfigFiles.write(directory, Map.of("startupRadiusChunks", "200"));
+        assertEquals("140", StreamsConfigFiles.read(directory).get("maxRiverPlanY"));
+        assertEquals("200", StreamsConfigFiles.read(directory).get("startupRadiusChunks"));
+    }
+
     @Test void openingAndCancellingDoNotCreateOrMigrateFiles() throws IOException {
         assertTrue(StreamsConfigFiles.read(directory).isEmpty());
         StreamsConfigFiles.write(directory, Map.of());

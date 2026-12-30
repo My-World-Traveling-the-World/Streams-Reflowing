@@ -21,12 +21,7 @@
     "BiomeClimateAccessor",
     "WaterFluidMixin",
     "StreamBiomeSpawnsMixin",
-    "NoiseChunkLatticeAccess",
-    "NoiseChunkSlotZeroAccess",
-    "NoiseInterpolatorLatticeAccess",
     "StreamsSamplerConcurrencyMixin",
-    "StreamsLowResGridGpuMixin",
-    "StreamsLowResGridHybridBatchMixin",
     "StreamsServerLifecycleMixin"
   ],
   "client": [

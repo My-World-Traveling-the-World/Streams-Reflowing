@@ -38,10 +38,6 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modCompileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
     modCompileOnly "com.terraformersmc:modmenu:11.0.4"
-    // OpenCL：GPU 精确采样层（原 plaincraft-streams-floating-structure-safety 补丁内嵌）。
-    // compileOnly 用于编译，include 让 loom 的 jarJar 把它打进 META-INF/jars —— 与原补丁一致。
-    compileOnly("org.lwjgl:lwjgl-opencl:3.3.3") { transitive = false }
-    include("org.lwjgl:lwjgl-opencl:3.3.3") { transitive = false }
     compileOnly files(compatCompilerInputs).builtBy(prepareCompat)
     // 单测：只跑纯 Java 的核心类（plate 缓存落盘 / 指纹），不启动游戏。
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"

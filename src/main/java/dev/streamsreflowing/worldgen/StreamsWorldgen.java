@@ -214,7 +214,7 @@ public final class StreamsWorldgen {
             DensityFunction density = chunkGenerator instanceof NoiseBasedChunkGenerator
                     ? randomState.router().initialDensityWithoutJaggedness() : null;
             TerrainSampler gridSampler = new WorldgenGridSampler(
-                    serverLevel, calibration.land(), terrainSampler, fastOceanSkip, handle, biomeClass) {
+                    calibration.land(), terrainSampler, fastOceanSkip, handle, biomeClass) {
                 @Override
                 public boolean outletBiomeOk(int n, int n2, int n3) {
                     if (!bl) {

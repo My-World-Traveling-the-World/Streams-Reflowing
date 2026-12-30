@@ -360,7 +360,6 @@ public final class StreamsPrewarmService {
             state.playerCenters.clear();
         }
         STARTUP_EXECUTOR.stop();
-        if (level != null) StreamsGpuTerrainSampler.close(level);
         resetSavingSession();
     }
 

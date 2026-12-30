@@ -17,7 +17,7 @@
 
 - **服务端崩溃或死锁**：例如区块生成无限等待（`ChunkStepDefer` / `PlateRiverCache` 卡死）、主线程阻塞或服务端停机时线程泄漏。
 - **文件读写或存档损坏**：例如 `FileNetworkStore`（`r.<cx>.<cz>.srn`）写盘竞态、`/streams regen` 误删区块或配置解析异常。
-- **本地驱动/JNI 安全问题**：例如启用实验性 OpenCL（`gpuTerrainSampling=true`）时出现的驱动挂起、空指针解引用或内存访问冲突（如历史记录中的 `0xC0000005` 异常）。
+- **本地驱动/JNI 安全问题**：例如在保留独立采样内核的旧版启用实验性 OpenCL（`gpuTerrainSampling=true`）时出现的驱动挂起、空指针解引用或内存访问冲突（如历史记录中的 `0xC0000005` 异常）。
 - **权限绕过**：例如非 OP（权限低于等级 2）玩家可触发 `/streams` 管理或重生成指令。
 
 请通过以下方式报告：
@@ -38,4 +38,4 @@
 
 ## 版权声明
 
-上游 `StreamsReflowing` 为 **nicejohn** 保留所有权利（All Rights Reserved）；内嵌 OpenCL 适配层遵循 MIT 协议。安全修复补丁仅在本适配仓库内维护，公开分发需遵守上游授权边界。
+上游 `StreamsReflowing` 为 **nicejohn** 保留所有权利（All Rights Reserved），旧版内嵌 OpenCL 适配层遵循 MIT 协议。安全修复补丁仅在本适配仓库内维护，公开分发需遵守上游授权边界。

@@ -173,10 +173,11 @@ final class SingleLevelSamples implements TerrainSampler {
     void sampleWave(int groups, java.util.function.IntConsumer sample) {
         if (groups == 0) return;
         long submitted = System.nanoTime();
+        // 每个湖盆从第一圈就有串行依赖。开局在现有池内有限提前，避免每个新盆再排八次长队。
         LowResGrid.parallelForUneven(groups, group -> {
             if (group == 0) firstClaim = System.nanoTime();
             sample.accept(group);
-        }, waves > MAX_STEPS);
+        }, true);
         queuedNanos += firstClaim - submitted;
         runNanos += System.nanoTime() - firstClaim;
     }

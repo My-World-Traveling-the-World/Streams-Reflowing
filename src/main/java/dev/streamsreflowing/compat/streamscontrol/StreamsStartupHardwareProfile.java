@@ -34,9 +34,7 @@ record StreamsStartupHardwareProfile(
         int samplerCap = configuredSamplerThreads <= 0 ? processors : configuredSamplerThreads;
         int samplerThreads = Math.max(1, Math.min(cpuBudget, Math.min(memoryBudget, samplerCap)));
 
-        // Keep enough independent plate owners feeding the sampler so the GPU
-        // batch queue does not drain between plates. This remains bounded below
-        // the sampler count and is only used during startup prewarm.
+        // 多块板共享采样池，开局按采样线程数分配并行建板名额。
         int automaticPlateWorkers = Math.max(2, Math.min(12, (samplerThreads + 1) / 2));
         int plateWorkers = configuredPlateWorkers <= 0
                 ? automaticPlateWorkers

@@ -5,10 +5,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
 import java.util.Properties;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,7 +13,6 @@ import org.slf4j.LoggerFactory;
 public record StreamsPrewarmConfig(
         boolean enabled,
         boolean runtimeEnabled,
-        boolean gpuTerrainSampling,
         int startupRadiusChunks,
         int runtimeRadiusChunks,
         int runtimeStrideChunks,
@@ -65,10 +61,6 @@ public record StreamsPrewarmConfig(
             # PlainCraft Streams Reflowing prewarm configuration.
             # Restart the game or server after changing this file.
             enabled=true
-
-            # Streams GPU terrain sampling is disabled by PlainCraft policy.
-            # OpenCL is reserved for C2ME and RoadWeaver.
-            gpuTerrainSampling=false
 
             # Exact river plans are built for this radius around world spawn before entry.
             # This does not generate Minecraft chunks. 0 disables startup prewarm.
@@ -127,11 +119,11 @@ public record StreamsPrewarmConfig(
                 properties.load(reader);
             }
             current = from(properties);
-            LOGGER.info("Streams prewarm config: enabled={}, gpuTerrainSampling={}, runtimeEnabled={}, "
+            LOGGER.info("Streams prewarm config: enabled={}, sampler=CPU, runtimeEnabled={}, "
                             + "startupRadius={} chunks, runtimeRadius={} chunks, runtimeStride={} chunks, "
                             + "scanInterval={} ticks, startupSamplers={}, runtimeSamplers={}, plateWorkers={}, "
                             + "maxRiverPlanY={}, processors={}, maxHeapMiB={}.",
-                    current.enabled(), current.gpuTerrainSampling(), current.runtimeEnabled(),
+                    current.enabled(), current.runtimeEnabled(),
                     current.startupRadiusChunks(), current.runtimeRadiusChunks(),
                     current.runtimeStrideChunks(), current.runtimeScanIntervalTicks(),
                     current.startupSamplerThreads(),
@@ -143,70 +135,6 @@ public record StreamsPrewarmConfig(
             LOGGER.warn("Could not load {}; using defaults", path, failure);
         }
         return current;
-    }
-
-    public static synchronized StreamsPrewarmConfig saveUiSettings(int startupRadiusChunks,
-                                                                   int runtimeRadiusChunks,
-                                                                   boolean gpuTerrainSampling,
-                                                                   boolean runtimeEnabled,
-                                                                   Map<String, String> extraProperties) {
-        Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
-        int startup = clampRadius(startupRadiusChunks);
-        int runtime = clampRadius(runtimeRadiusChunks);
-        try {
-            Files.createDirectories(path.getParent());
-            if (Files.notExists(path)) Files.writeString(path, DEFAULT_FILE, StandardCharsets.UTF_8);
-            String text = Files.readString(path, StandardCharsets.UTF_8);
-            text = replaceProperty(text, "gpuTerrainSampling", Boolean.toString(gpuTerrainSampling));
-            text = replaceProperty(text, "runtimeEnabled", Boolean.toString(runtimeEnabled));
-            text = replaceProperty(text, "startupRadiusChunks", Integer.toString(startup));
-            text = replaceProperty(text, "runtimeRadiusChunks", Integer.toString(runtime));
-            // 0.1.81: the performance page's keys used to be file-only. They are written
-            // through the same "replace when present, append when missing" path as the
-            // radii; the caller owns the key names and the clamping, this method never
-            // invents a value.
-            if (extraProperties != null) {
-                for (Map.Entry<String, String> entry : extraProperties.entrySet()) {
-                    if (entry.getKey() == null || entry.getValue() == null) continue;
-                    text = replaceProperty(text, entry.getKey(), entry.getValue());
-                }
-            }
-            Files.writeString(path, text, StandardCharsets.UTF_8);
-        } catch (IOException failure) {
-            LOGGER.warn("Could not save Streams prewarm settings to {}", path, failure);
-        }
-        return reload();
-    }
-
-    /**
-     * Raw integer straight from the properties file. Needed by the config screen for the
-     * two "0 means auto" knobs: {@link #from} resolves them through
-     * StreamsStartupHardwareProfile, so the record only carries the resolved number and
-     * the screen would otherwise display (and later write back) the auto-picked value,
-     * silently turning "auto" into a fixed number.
-     */
-    public static int rawInt(String key, int fallback) {
-        Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
-        try {
-            if (Files.notExists(path)) return fallback;
-            Properties properties = new Properties();
-            try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-                properties.load(reader);
-            }
-            return integer(properties, key, fallback, Integer.MIN_VALUE, Integer.MAX_VALUE);
-        } catch (IOException | RuntimeException failure) {
-            return fallback;
-        }
-    }
-
-    private static String replaceProperty(String text, String key, String value) {
-        String source = text == null ? "" : text;
-        String line = key + "=" + value;
-        Pattern pattern = Pattern.compile("(?m)^" + Pattern.quote(key) + "\\s*=.*$");
-        Matcher matcher = pattern.matcher(source);
-        if (matcher.find()) return matcher.replaceFirst(Matcher.quoteReplacement(line));
-        String separator = source.isEmpty() || source.endsWith("\n") ? "" : System.lineSeparator();
-        return source + separator + line + System.lineSeparator();
     }
 
     private static StreamsPrewarmConfig from(Properties properties) {
@@ -225,12 +153,6 @@ public record StreamsPrewarmConfig(
         return new StreamsPrewarmConfig(
                 bool(properties, "enabled", true),
                 bool(properties, "runtimeEnabled", true),
-                // PlainCraft policy：默认关闭 Streams 的 GPU 地形采样，OpenCL 留给
-                // C2ME 与 RoadWeaver。改 false 的原因见 DEFAULT_FILE 内注释
-                // （2026-09-18 AMD RX 9070 XT 上的 GPU 挂起 + 0xC0000005 崩溃）。
-                // 旧版默认是 true；若用户配置文件里显式写了 gpuTerrainSampling=true，
-                // 仍以用户配置为准（autotune 会在 preLaunch 强制写回 false）。
-                bool(properties, "gpuTerrainSampling", false),
                 integer(properties, "startupRadiusChunks", 128, 0,
                         MAX_PREWARM_RADIUS_CHUNKS),
                 runtimeRadius,
@@ -247,8 +169,7 @@ public record StreamsPrewarmConfig(
         int processors = Math.max(1, Runtime.getRuntime().availableProcessors());
         StreamsStartupHardwareProfile startupProfile = StreamsStartupHardwareProfile.current(0, 0);
         // 0.1.68：runtimeStride 32 -> 128，runtimeScanIntervalTicks 100 -> 1200（与 DEFAULT_FILE 一致）。
-        // 冷启动或配置读取失败沿用正式默认值，不能在没显式启用时切到 GPU。
-        return new StreamsPrewarmConfig(true, true, false, 128, 128, 128, 1200,
+        return new StreamsPrewarmConfig(true, true, 128, 128, 128, 1200,
                 startupProfile.samplerThreads(), 2, startupProfile.plateWorkers(), 140);
     }
 
@@ -265,9 +186,5 @@ public record StreamsPrewarmConfig(
         } catch (NumberFormatException ignored) {
             return fallback;
         }
-    }
-
-    private static int clampRadius(int radius) {
-        return Math.max(0, Math.min(MAX_PREWARM_RADIUS_CHUNKS, radius));
     }
 }

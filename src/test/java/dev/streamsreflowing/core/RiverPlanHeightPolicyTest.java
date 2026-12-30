@@ -336,7 +336,7 @@ class RiverPlanHeightPolicyTest {
     }
 
     private static StreamsPrewarmConfig withCeiling(StreamsPrewarmConfig value, int ceiling) {
-        return new StreamsPrewarmConfig(value.enabled(), value.runtimeEnabled(), value.gpuTerrainSampling(),
+        return new StreamsPrewarmConfig(value.enabled(), value.runtimeEnabled(),
                 value.startupRadiusChunks(), value.runtimeRadiusChunks(), value.runtimeStrideChunks(),
                 value.runtimeScanIntervalTicks(), value.startupSamplerThreads(), value.runtimeSamplerThreads(),
                 value.startupPlateWorkers(), ceiling);

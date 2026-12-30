@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class StartupProgressUiTest {
     @Test void panelKeepsCacheChecksSeparateFromReadinessAndUsesTheCurrentSession() {
         var session = session();
-        var config = new StreamsPrewarmConfig(true, true, false, 92, 8, 1, 20, 11, 1, 3, 140);
+        var config = new StreamsPrewarmConfig(true, true, 92, 8, 1, 20, 11, 1, 3, 140);
         StreamsStartupProgress.configure(session, config);
         session.beginCache(3, 3);
         session.cacheChecked(RiverEngine.PLATE_RESTORED);

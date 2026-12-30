@@ -102,7 +102,6 @@ final class StreamsConfigDraft {
         integer(PERFORMANCE, "startupSamplerThreads", 0, processors, "threads");
         integer(PERFORMANCE, "startupPlateWorkers", 0, Math.min(12, processors), "count");
         integer(PERFORMANCE, "runtimeSamplerThreads", 1, Math.min(8, processors), "threads");
-        flag(PERFORMANCE, "gpuTerrainSampling");
         flag(PERFORMANCE, "fastChunkLoading");
 
         choice(EFFECTS, "streamBubbles", "0", "1", "2");

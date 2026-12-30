@@ -9,7 +9,7 @@
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-blue?style=flat-square)
 ![Fabric](https://img.shields.io/badge/Fabric-%3E%3D0.16.10-dbb98f?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)
-![License](https://img.shields.io/badge/License-ARR%20(OpenCL%3A%20MIT)-lightgrey?style=flat-square)
+![License](https://img.shields.io/badge/License-ARR-lightgrey?style=flat-square)
 ![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/Streams-Reflowing?style=flat-square)
 ![GitHub Issues](https://img.shields.io/github/issues/My-World-Traveling-the-World/Streams-Reflowing?style=flat-square)
 
@@ -35,7 +35,7 @@
 ### 🧪 实验性
 
 - **邻近水流桥接（`connectNearbyWater`）**：默认关闭。开启后尝试将断头溪流桥接至 `connectRadius`（默认自动 `24` 格）内的邻近水系，需额外构建邻板。
-- **OpenCL GPU 精确地形采样（`gpuTerrainSampling`）**：内嵌源自 RoadWeaver 的 OpenCL 采样内核（MIT）。基于 PlainCraft 整合包策略默认关闭（`false`），将 OpenCL 算力保留给 C2ME 与 RoadWeaver。
+- **河网采样**采用 CPU 线程池。开局同优先级、同距离下，湖泊精采从第一圈开始有限提前，减少等待其他板块整片粗采样的时间。
 
 ### ⚠️ 已知限制
 
@@ -82,7 +82,7 @@
 > **请严格遵守上游版权与二次分发边界：**
 > - 本模组上游为 **nicejohn** 的 **StreamsReflowing**（`2.12.8` / Minecraft `1.21.1` Fabric），`fabric.mod.json` 明确声明 **`All Rights Reserved`**。
 > - 本仓库仅用于适配开发与源码存档，**未经原作者明确授权，不得公开发布或再分发派生构建产物（JAR）**。
-> - 仓库内嵌的 OpenCL 地形采样适配层（`src/main/java/dev/streamsreflowing/compat/streamscontrol/gpu/` 与 `src/main/resources/streamsreflowing/opencl/`）源自 **shiroha-233** 的 RoadWeaver OpenCL 层，遵循 **MIT License**（见 [LICENSE-roadweaver-opencl.txt](src/main/resources/META-INF/LICENSE-roadweaver-opencl.txt)）。
+> - 旧版本中来自 **shiroha-233** 的 RoadWeaver 地形采样适配层使用 MIT 许可，原许可见 [LICENSE-roadweaver-opencl.txt](src/main/resources/META-INF/LICENSE-roadweaver-opencl.txt)。
 
 ---
 

@@ -59,6 +59,6 @@ stateDiagram-v2
 
 - **维度卸载（`ServerWorldEvents.UNLOAD`）**：调用 `StreamsWorldgen.unloadLevel(world)`，从 `GenerationRiverRouting` 按 `(randomState, riverEngine)` 精确解绑并关闭该世界引擎及流场缓存。
 - **服务端停机（`stopServer HEAD` & `SERVER_STOPPING`）**：
-  1. `StreamsPrewarmService.stop(server)` 将 `WorldState.closed = true`，停止启动与运行期任务队列并关闭 OpenCL 持有人 `StreamsGpuTerrainSampler.close(level)`；
+  1. `StreamsPrewarmService.stop(server)` 将 `WorldState.closed = true`，停止启动与运行期任务队列并释放本轮预热资源；
   2. `RiverReadinessBroadcast.reset()` 清除就绪标志（保留跨周目订阅者列表）；
   3. `StreamPrefetcher.onServerStopping()` 停止接收新急件，随后 `StreamsWorldgen.clearActive()` 关闭全部活跃引擎与 `RawFlowTileStore`，清空待处理队列。
