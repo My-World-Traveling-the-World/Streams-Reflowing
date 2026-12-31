@@ -60,6 +60,26 @@ class StartupProgressUiTest {
     @AfterEach void clear() { StreamsStartupProgress.clear(); }
     private RiverStartupSession session() { var s = new RiverStartupSession(() -> {}, () -> {}); s.enter(); return s; }
 
+    @Test void fastRestoreSkipsBuildCardAndStillReleasesTheSession() {
+        var session = session();
+        session.beginCache(2, 2);
+        session.cacheChecked(RiverEngine.PLATE_RESTORED);
+        session.cacheChecked(RiverEngine.PLATE_READY);
+        var cache = StreamsStartupProgress.snapshot();
+        assertEquals(cache.elapsedMillis() >= 750, cache.showCard());
+        session.finish(true);
+        var done = StreamsStartupProgress.snapshot();
+        assertFalse(done.showCard());
+        assertEquals(100, done.percent());
+        assertEquals(1, done.restoredPlates());
+        assertEquals(1, done.sharedPlates());
+        var partial = session();
+        partial.progress(2, 1, 2);
+        assertTrue(StreamsStartupProgress.snapshot().showCard());
+        partial.failAndClose();
+        assertTrue(StreamsStartupProgress.snapshot().showCard());
+    }
+
     @Test void aColdScanAndHalfOfTheActualBuildsShowZeroAndHalfReady() {
         var s = session(); s.beginCache(144, 7);
         assertTrue(StreamsStartupProgress.snapshot().active());

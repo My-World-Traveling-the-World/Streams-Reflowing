@@ -5,7 +5,7 @@
 
 **顺着溪流走过山谷，在任意地形中生成连续的流域水系、落差瀑布与高山湖泊。**
 
-![Version](https://img.shields.io/badge/Version-2.12.8--fix19-2ea44f?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.12.8--fix21-2ea44f?style=flat-square)
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-blue?style=flat-square)
 ![Fabric](https://img.shields.io/badge/Fabric-%3E%3D0.16.10-dbb98f?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)
@@ -28,6 +28,7 @@
 - **动态河道群系与变色水体**：提供 `streamsreflowing:stream` 群系，支持 `rebiomeStreams` / `rebiomeLakes`（`0` 关闭 / `1` 原版与地形模组匹配河岸群系 / `2` 自适应周边水色的变色龙河流）。
 - **完整流体与实体物理**：在保持 `minecraft:water` 原版方块的默认模式下（支持按需切换专用 `streamsreflowing:stream` 流体），提供下游水流推力、船只浮行不沉（`BoatMixin`）、掉落物限速漂流（`ItemEntityMixin`）、水生生物抗流豁免（`EntityFlowMixin` + `ignores_current` 标签）以及音频/气泡/瀑布白浪与漂浮杂物粒子。
 - **开局预热与运行期缓存**：支持进世界前出生点预热、游玩中低优先级后台预热（`StreamsPrewarmService`）、区块生成非阻塞让路（`ChunkStepDefer`），并将水文结果持久化至存档 `streamsreflowing/<dimension>/r.<cx>.<cz>.srn`（`FileNetworkStore` v29）。
+- **重进存档复用河网**　更新 AutoTune、VSS、Voxy、Diorama 或移除 Living Wind 后，可复用已校验的河网。全命中时直接交给后续规划阶段，缺失或损坏的板块按需补建。[缓存规则](docs/guide/faq.md)
 - **主世界严格隔离**：通过 `GenerationRiverRouting` 将河网引擎绑定至主世界 `RandomState`，结构/洞穴回调按世界生成上下文精确匹配，下界与末地绝不创建或混用河网。
 - **河湖施工高度上限**由 `maxRiverPlanY`（默认 `140`）统一控制，实际生成、水文接口与远景预览使用相同上限，支持保留低于海平面的玩家设置。
 - **远景几何与联动生态**：通过 `WorldgenPreviewApi` 注册 `"rivers"` 远景几何预览（`Fidelity.GEOMETRY`，只读已就绪邻板、不建板），兼容 Distant Horizons、Sable / SableBeyond、Flowing Fluids、Physics Mod、ReTerraForged 与 C2ME，并在 `河流 → 长城 → 道路` 严格串行链路中首发就绪广播（`RiverReadinessBroadcast`）。

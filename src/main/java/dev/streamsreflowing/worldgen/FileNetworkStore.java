@@ -49,28 +49,29 @@ implements NetworkStore {
     private final StreamsConfig g;
     private final long h;
     private volatile boolean i;
-    /**
-     * 模组集指纹盐：模组增删/升版即整份 plate 缓存失效。由调用方（StreamsWorldgen）用
-     * {@link ModSetFingerprint} 算好后传进来，本类自身不依赖加载器 API。
-     */
-    private final long modSetSalt;
+    private final long[] legacyFingerprints;
     /**
      * 已确认存在可用缓存的 plate。load/save 双向维护；{@link #isStored} 只在未命中记忆时
      * 才去读 16 字节文件头，避免预热每块板都 stat 一次。
      */
     private final ConcurrentHashMap<PlateKey, AtomicBoolean> storedKeys = new ConcurrentHashMap<>();
     /** 首次遇到文件头不匹配时只告警一次，避免一次预热刷 144 行同样的日志。 */
-    private volatile boolean mismatchReported;
+    private final AtomicBoolean mismatchReported = new AtomicBoolean();
 
     public FileNetworkStore(Path path, long l, StreamsConfig streamsConfig) {
         this(path, l, streamsConfig, 0L);
     }
 
     public FileNetworkStore(Path path, long l, StreamsConfig streamsConfig, long modSetSalt) {
+        this(path, l, streamsConfig, new ModSetFingerprint.Keys(modSetSalt, List.of()));
+    }
+
+    FileNetworkStore(Path path, long l, StreamsConfig streamsConfig, ModSetFingerprint.Keys keys) {
         this.f = path;
         this.g = streamsConfig;
-        this.modSetSalt = modSetSalt;
-        this.h = FileNetworkStore.a(l, streamsConfig, modSetSalt);
+        this.h = FileNetworkStore.a(l, streamsConfig, keys.current());
+        this.legacyFingerprints = keys.legacy().stream()
+                .mapToLong(salt -> FileNetworkStore.a(l, streamsConfig, salt)).toArray();
     }
 
     public long fingerprint() {
@@ -88,10 +89,13 @@ implements NetworkStore {
         // 保存成功会换掉标记，迟到的旧文件读取失败不能抹掉新文件的命中。
         AtomicBoolean state = known != null ? known : this.storedKeys.computeIfAbsent(plateKey, ignored -> new AtomicBoolean());
         RiverNetwork network = null;
+        boolean upgrade = false;
         try (FileChannel file = FileChannel.open(path);
              DataInputStream in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(file)))) {
-            if (headerMatches(in)) {
+            Header header = readHeader(in);
+            if (header != Header.MISMATCH) {
                 network = readNetwork(plateKey, in, file.size());
+                upgrade = header == Header.LEGACY;
             } else {
                 this.reportMismatch(plateKey);
             }
@@ -99,6 +103,7 @@ implements NetworkStore {
             Constants.LOG.warn("Failed to read cached river region {} ({}); rebuilding", plateKey, exception.toString());
         }
         state.set(network != null);
+        if (upgrade && network != null) save(plateKey, network, state);
         return network;
     }
 
@@ -147,6 +152,10 @@ implements NetworkStore {
 
     @Override
     public void save(PlateKey plateKey, RiverNetwork riverNetwork) {
+        save(plateKey, riverNetwork, null);
+    }
+
+    private void save(PlateKey plateKey, RiverNetwork riverNetwork, AtomicBoolean upgradeFrom) {
         Path temporary = null;
         try {
             this.a();
@@ -188,13 +197,17 @@ implements NetworkStore {
                     }
                 }
             }
-            try {
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+            // 只串行化最终发布。旧缓存迁移不能覆盖同时完成的新建板。
+            synchronized (storedKeys) {
+                if (upgradeFrom != null && storedKeys.get(plateKey) != upgradeFrom) return;
+                try {
+                    Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+                }
+                temporary = null;
+                this.storedKeys.put(plateKey, new AtomicBoolean(true));
             }
-            temporary = null;
-            this.storedKeys.put(plateKey, new AtomicBoolean(true));
         }
         catch (IOException | RuntimeException exception) {
             Constants.LOG.warn("Failed to persist river region {} ({})", (Object)plateKey, (Object)exception.toString());
@@ -224,25 +237,30 @@ implements NetworkStore {
             return false;
         }
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(path), HEADER_BYTES))) {
-            return headerMatches(in);
+            return readHeader(in) != Header.MISMATCH;
         } catch (IOException | RuntimeException exception) {
             // 截断/损坏：安全降级为未命中，绝不向外抛。
             return false;
         }
     }
 
-    private boolean headerMatches(DataInputStream in) throws IOException {
-        return in.readInt() == MAGIC && in.readInt() == b && in.readLong() == this.h;
+    private enum Header { CURRENT, LEGACY, MISMATCH }
+
+    private Header readHeader(DataInputStream in) throws IOException {
+        if (in.readInt() != MAGIC || in.readInt() != b) return Header.MISMATCH;
+        long stored = in.readLong();
+        if (stored == h) return Header.CURRENT;
+        for (long legacy : legacyFingerprints) {
+            if (stored == legacy) return Header.LEGACY;
+        }
+        return Header.MISMATCH;
     }
 
     private void reportMismatch(PlateKey plateKey) {
-        if (this.mismatchReported) {
-            return;
-        }
-        this.mismatchReported = true;
+        if (!this.mismatchReported.compareAndSet(false, true)) return;
         Constants.LOG.info("Streams river plate cache ignored for {}: file version or fingerprint "
-                + "(world seed / plate scale / sampling step / mod set) differs from this session; "
-                + "cached plates will be rebuilt.", plateKey);
+                + "(world seed / hydrology rules / terrain mods) differs from this session; "
+                + "only mismatched plates will be rebuilt.", plateKey);
     }
 
     private void a() throws IOException {

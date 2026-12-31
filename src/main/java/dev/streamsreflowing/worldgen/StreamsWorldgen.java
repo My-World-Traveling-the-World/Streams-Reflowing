@@ -5,7 +5,6 @@ package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.core.RiverEngine;
-import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.core.terrain.CachingTerrainSampler;
@@ -316,8 +315,8 @@ public final class StreamsWorldgen {
             };
             CachingTerrainSampler cachingTerrainSampler = new CachingTerrainSampler(gridSampler, 262144, -1000.0);
             WetnessSampler wetnessSampler = (n, n2, n3) -> Services.PLATFORM.biomeWetness(biomeSource.getNoiseBiome(QuartPos.fromBlock(n), QuartPos.fromBlock(n2), QuartPos.fromBlock(n3), sampler));
-            int n9 = Services.PLATFORM.gridSpacing();
-            RiverEngine riverEngine2 = new RiverEngine(l, StreamsConfig.defaults(n9, Services.PLATFORM.widthScale(), Services.PLATFORM.plateScale(), Services.PLATFORM.terrainSampleSpacing(), Services.PLATFORM.valleySnapRadius()).withMinRiverAccumulation(6.0).withWetnessMultiplier(Services.PLATFORM.wetnessMultiplier()).withWetnessDryFloor(Services.PLATFORM.wetnessDryFloor()).withLakeArea(Services.PLATFORM.generateLakes() ? Services.PLATFORM.lakeMinArea() : Double.MAX_VALUE, Services.PLATFORM.lakeMaxArea()).withMinSeaChainNodes(Services.PLATFORM.minStreamLength() / n9).withOutletBiomes(Services.PLATFORM.outletBiomes()).withConnect(Services.PLATFORM.connectNearbyWater(), Services.PLATFORM.connectRadius()).withSinkRooted(Services.PLATFORM.sinkRooted()).withGrowDensity(Services.PLATFORM.growDensity()).withConfineToBanks(Services.PLATFORM.confineToBanks()).withContainmentBerm(Services.PLATFORM.containmentBerm()).withAppearance(Services.PLATFORM.meanderStrength(), Services.PLATFORM.baseWidth(), Services.PLATFORM.maxWidth(), Services.PLATFORM.streamDepth()).withBankNoise(Services.PLATFORM.bankNoise()), cachingTerrainSampler, wetnessSampler);
+            RiverEngine riverEngine2 = new RiverEngine(l, Services.networkConfig(), cachingTerrainSampler, wetnessSampler);
+            int n9 = riverEngine2.config().gridSpacing();
             riverEngine2.setSpeculativePrefetchPermit(
                     () -> dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService.speculativePrefetchAllowed(serverLevel));
             if (System.getProperty("streamsreflowing.benchcalls") != null) {
@@ -346,7 +345,7 @@ public final class StreamsWorldgen {
                 String string2 = serverLevel.dimension().location().toString().replace(':', '_').replace('/', '_');
                 Path path2 = serverLevel.getServer().getWorldPath(LevelResource.ROOT).resolve("streamsreflowing").resolve(string2);
                 FileNetworkStore fileNetworkStore = new FileNetworkStore(
-                        path2, l, riverEngine2.config(), ModSetFingerprint.current());
+                        path2, l, riverEngine2.config(), ModSetFingerprint.keys());
                 riverEngine2.setNetworkStore(fileNetworkStore);
                 if (serverLevel.dimension().equals(Level.OVERWORLD)) {
                     RiverFlowFields.initStore(path2, fileNetworkStore.fingerprint());

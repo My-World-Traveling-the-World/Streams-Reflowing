@@ -36,7 +36,7 @@ public final class StreamsLoadingProgressRenderer {
     public static void render(GuiGraphics graphics) {
         if (!StreamsConfigFabric.loadingNotice()) return;
         StreamsStartupProgress.Snapshot snapshot = StreamsStartupProgress.snapshot();
-        if (!snapshot.active() && snapshot.stage() != StreamsStartupProgress.Stage.FAILED) return;
+        if (!snapshot.showCard()) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null) return;
         Font font = minecraft.font;

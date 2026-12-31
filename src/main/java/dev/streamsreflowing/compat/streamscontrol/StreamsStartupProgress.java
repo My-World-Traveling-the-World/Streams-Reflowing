@@ -206,6 +206,11 @@ public final class StreamsStartupProgress {
                            Stage stage, int checkedPlates, int failedPlates, Stage failureStage, int activeWorkers,
                            int restoredPlates, int builtPlates, PlateKey slowestPlate, long slowestMillis,
                            StreamsPrewarmConfig config, long initMillis, long cacheMillis) {
+        /** 快速复用时避免进度卡一闪而过，真正的建板和异常立即展示。 */
+        public boolean showCard() {
+            return stage == Stage.FAILED || active && (stage == Stage.BUILDING || elapsedMillis >= 750);
+        }
+
         public int sharedPlates() {
             return Math.max(0, completedPlates - restoredPlates - builtPlates);
         }

@@ -1,56 +1,68 @@
 package dev.streamsreflowing.worldgen;
 
-import dev.streamsreflowing.Constants;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.api.metadata.ModEnvironment;
 
-/**
- * 模组集指纹：把当前加载的全部模组（id + 版本）排序后做 FNV-1a，得到一枚稳定的 long。
- *
- * <p>它进 {@link FileNetworkStore} 的失效指纹：模组增删、升版、换分支都会让磁盘上的
- * {@code saves/<world>/streamsreflowing/<dimension>/r.*.srn} 整份失效并重算。这样做的理由是
- * 河流网络的地形采样依赖地形噪声、生物群系与世界生成注册表 —— 这些东西随模组集变化，
- * 而 {@link dev.streamsreflowing.core.config.StreamsConfig} 只覆盖本模组自己的参数。</p>
- *
- * <p>只做 id + 版本，不含绝对路径/加载顺序，保证同一套模组在不同机器上得到同一个值；
- * 同一个进程内只算一次。</p>
- */
+/** 保留未知通用模组的版本。河流自身的生成行为由 HYDROLOGY_REVISION 管理。 */
 public final class ModSetFingerprint {
-    private static volatile boolean computed;
-    private static volatile long value;
+    private static final Set<String> NON_TERRAIN = Set.of(
+            "java", "streamsreflowing", "plaincraft-autotune", "plaincraft-worldgen-config-menu",
+            "livingwind", "diorama", "voxy", "vss", "plaincraft_voxy_homeostaticseasons_compat");
+
+    record Keys(long current, List<Long> legacy) {}
+    private static Keys loaded;
 
     private ModSetFingerprint() {
     }
 
-    /** 当前模组集的指纹（进程内缓存）。 */
     public static long current() {
-        if (computed) {
-            return value;
-        }
-        synchronized (ModSetFingerprint.class) {
-            if (!computed) {
-                value = of(loadedModIds());
-                computed = true;
-                Constants.LOG.debug("Streams mod-set fingerprint = {}", value);
-            }
-            return value;
-        }
+        return keys().current();
     }
 
-    private static List<String> loadedModIds() {
-        List<String> ids = new ArrayList<>();
-        try {
-            for (ModContainer container : FabricLoader.getInstance().getAllMods()) {
-                ids.add(container.getMetadata().getId() + "@"
-                        + container.getMetadata().getVersion().getFriendlyString());
-            }
-        } catch (Throwable failure) {
-            // 加载器不可用（例如脱离加载器的单元测试）：退化成空集常量，绝不抛。
-            Constants.LOG.debug("Streams mod-set fingerprint unavailable ({})", failure.toString());
+    static synchronized Keys keys() {
+        if (loaded == null) loaded = readMods();
+        return loaded;
+    }
+
+    private static Keys readMods() {
+        var all = new ArrayList<String>();
+        var clients = new HashSet<String>();
+        for (var container : FabricLoader.getInstance().getAllMods()) {
+            var metadata = container.getMetadata();
+            all.add(metadata.getId() + "@" + metadata.getVersion().getFriendlyString());
+            if (metadata.getEnvironment() == ModEnvironment.CLIENT) clients.add(metadata.getId());
         }
-        return ids;
+        return keysFor(all, clients);
+    }
+
+    static Keys keysFor(List<String> all, Set<String> clients) {
+        var terrain = new ArrayList<String>();
+        var previous = new ArrayList<String>();
+        for (String entry : all) {
+            String id = entry.substring(0, entry.indexOf('@'));
+            if (!clients.contains(id) && !NON_TERRAIN.contains(id)) terrain.add(entry);
+            previous.add(id.equals("streamsreflowing") ? "streamsreflowing@2.12.8-fix20" : entry);
+        }
+        // fix20 把全部版本写入指纹。仅接受完整匹配的旧发布组合，仍校验种子和每项水文参数。
+        var legacy = new ArrayList<Long>();
+        legacy.add(of(previous));
+        int compat = previous.indexOf("plaincraft_voxy_homeostaticseasons_compat@0.2.2-local");
+        if (compat >= 0) {
+            previous.set(compat, "plaincraft_voxy_homeostaticseasons_compat@0.2.1-local");
+            legacy.add(of(previous));
+        }
+        // 上一轮帧率修复前的发布组合，有些外围板块仍由这版写出。
+        int autoTune = previous.indexOf("plaincraft-autotune@0.1.35-local");
+        if (autoTune >= 0 && previous.stream().noneMatch(entry -> entry.startsWith("livingwind@"))) {
+            previous.set(autoTune, "plaincraft-autotune@0.1.34-local");
+            previous.add("livingwind@1.4.2");
+            legacy.add(of(previous));
+        }
+        return new Keys(of(terrain), List.copyOf(legacy));
     }
 
     /**

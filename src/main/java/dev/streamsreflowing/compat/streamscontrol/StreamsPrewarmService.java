@@ -142,7 +142,7 @@ public final class StreamsPrewarmService {
             // 第一段：并行探测磁盘缓存。上一局预热完成时每块板都已增量落盘
             // （saves/<world>/streamsreflowing/<dim>/r.<cx>.<cz>.srn），这里把它们读回内存，
             // 既计入 alreadyReady，也不再进入第二段的 build —— 第二次进同一存档就是 0 次构建。
-            // 在磁盘缓存探测前点亮卡片，缓存全命中仍能看到真实等待。
+            // 记录读盘进度；快速读回时无需切换到建板界面。
             long cacheStarted = System.nanoTime();
             state.startupWork.beginCache(plates.size(), workers);
             int[] states = primePlateStates(context, plates, executor, workers, state.startupWork);
@@ -159,17 +159,19 @@ public final class StreamsPrewarmService {
             }
             final int alreadyReady = ready;
             final int restored = restoredFromDisk;
-            LOGGER.info("Streams startup prewarm scheduled: center=({},{}), radius={} chunks, "
-                            + "plates={}, alreadyReady={}, restoredFromDisk={}, buildOwners={}, "
-                            + "samplerThreads={}, plateScale={}.",
-                    centerX, centerZ, config.startupRadiusChunks(), plates.size(), alreadyReady,
-                    restored, workers, config.startupSamplerThreads(),
-                    context.plateScale());
-            // 阶段切换保留会话起点，命中缓存也计入已就绪板块。
-            state.startupWork.progress(plates.size(), alreadyReady, workers);
+            boolean reuseAll = missing.isEmpty();
+            if (!reuseAll) {
+                LOGGER.info("Streams startup prewarm scheduled: center=({},{}), radius={} chunks, "
+                                + "plates={}, alreadyReady={}, restoredFromDisk={}, buildOwners={}, "
+                                + "samplerThreads={}, plateScale={}.",
+                        centerX, centerZ, config.startupRadiusChunks(), plates.size(), alreadyReady,
+                        restored, workers, config.startupSamplerThreads(), context.plateScale());
+                state.startupWork.progress(plates.size(), alreadyReady, workers);
+            }
             long buildStarted = System.nanoTime();
             int progressStep = Math.max(1, plates.size() / 10);
-            CompletableFuture<Void> combined = state.startupWork.submitPlates(executor, missing.size(), workers, slot -> {
+            CompletableFuture<Void> combined = reuseAll ? CompletableFuture.completedFuture(null)
+                    : state.startupWork.submitPlates(executor, missing.size(), workers, slot -> {
                 PlateRef plate = missing.get(slot);
                 int done = state.startupWork.buildPlate(plate.key(),
                         () -> context.engine().preparePlate(plate.key(), PlateSource.STARTUP));
@@ -182,9 +184,10 @@ public final class StreamsPrewarmService {
                 state.startupWork.finish(failure == null);
                 long elapsed = elapsedMillis(started);
                 long initialization = (cacheStarted - started) / 1_000_000L;
-                long beforeBuild = (buildStarted - started) / 1_000_000L;
-                LOGGER.info("[SR-STARTUP-PHASES] initMs={} cacheMs={} buildMs={} totalMs={} success={}",
-                        initialization, beforeBuild - initialization, elapsed - beforeBuild, elapsed, failure == null);
+                long beforeBuild = reuseAll ? elapsed : (buildStarted - started) / 1_000_000L;
+                LOGGER.info("[SR-STARTUP-PHASES] initMs={} cacheMs={} buildMs={} totalMs={} success={} reuse={}",
+                        initialization, beforeBuild - initialization, elapsed - beforeBuild, elapsed,
+                        failure == null, reuseAll ? "ALL" : alreadyReady == 0 ? "NONE" : "PARTIAL");
                 if (failure == null) {
                     int totalRestored = state.startupWork.restored();
                     int built = state.startupWork.built();

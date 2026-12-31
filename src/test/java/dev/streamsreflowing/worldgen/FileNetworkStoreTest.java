@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -63,6 +64,33 @@ class FileNetworkStoreTest {
         assertSameNetwork(built, remembered);
         // 再问一次就只剩内存命中，不会再读盘。
         assertEquals(RiverEngine.PLATE_READY, engine.plateCacheState(key));
+    }
+
+    @Test
+    void compatibleFix20UpgradesOnceWithoutSamplingOrTrustingOtherInputs() throws IOException {
+        var config = StreamsConfig.defaults();
+        var key = new PlateKey(-2, 3);
+        var old = List.of("minecraft@1.21.1", "tectonic@1", "streamsreflowing@2.12.8-fix20",
+                "plaincraft_voxy_homeostaticseasons_compat@0.2.1-local");
+        var keys = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", "tectonic@1",
+                "streamsreflowing@2.12.8-fix21", "plaincraft_voxy_homeostaticseasons_compat@0.2.2-local"), Set.of());
+        var built = sampleNetwork(key, config);
+        new FileNetworkStore(dir, SEED, config, ModSetFingerprint.of(old)).save(key, built);
+        var file = onlyPlateFile();
+        var oldBytes = Files.readAllBytes(file);
+        assertDiscarded(new FileNetworkStore(dir, SEED + 1, config, keys), key, "legacy seed");
+        assertDiscarded(new FileNetworkStore(dir, SEED, config.withWetnessDryFloor(0.42), keys), key, "legacy rules");
+        assertDiscarded(new FileNetworkStore(dir, SEED, config, keys.current()), key, "not upgraded yet");
+        var migrated = new FileNetworkStore(dir, SEED, config, keys);
+        assertTrue(migrated.isStored(key));
+        var engine = new RiverEngine(SEED, config, neverSamples(), (x, y, z) -> 1.0D);
+        engine.setNetworkStore(migrated);
+        assertEquals(RiverEngine.PLATE_RESTORED, engine.plateCacheState(key));
+        assertSameNetwork(built, engine.networkFor(key));
+        var expected = new FileNetworkStore(dir, SEED, config, keys.current());
+        assertSameNetwork(built, expected.load(key));
+        ByteBuffer.wrap(oldBytes).putLong(8, expected.fingerprint());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(oldBytes, Files.readAllBytes(file));
     }
 
     @Test
