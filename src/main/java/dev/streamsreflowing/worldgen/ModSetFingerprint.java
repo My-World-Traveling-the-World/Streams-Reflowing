@@ -47,10 +47,11 @@ public final class ModSetFingerprint {
         var previous = new ArrayList<String>();
         for (String entry : all) {
             String id = entry.substring(0, entry.indexOf('@'));
-            // 这两次升级只改马道落块与巨树精查的接管者，沿用 fix21 的水文标识。
+            // 马道施工、净空判定与巨树精查读取的调整沿用 fix21 的水文标识。
             // 未列出的版本仍逐个参与指纹，不能把未知的世界生成变更一并放行。
             String generation = switch (entry) {
-                case "plaincraft_great_wall@0.7.159-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
+                case "plaincraft_great_wall@0.7.159-api-standardization",
+                        "plaincraft_great_wall@0.7.160-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
                 case "plaincraft-chunky-autogen@0.7.53-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
                 default -> entry;
             };

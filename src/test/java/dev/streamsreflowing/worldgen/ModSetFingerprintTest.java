@@ -58,6 +58,10 @@ class ModSetFingerprintTest {
                 "plaincraft-autotune@0.1.36-local", "opticores@1.1.1+plaincraft.sodium0813", "plaincraft_pack_bootstrap@0.4.1-menu-v5");
         var keys = ModSetFingerprint.keysFor(next, clients);
         assertEquals(ModSetFingerprint.keysFor(previous, clients).current(), keys.current());
+        var clearance = new java.util.ArrayList<>(next);
+        clearance.set(1, "streamsreflowing@2.12.8-fix23");
+        clearance.set(2, "plaincraft_great_wall@0.7.160-api-standardization");
+        assertEquals(keys, ModSetFingerprint.keysFor(clearance, clients));
         var fix20 = new java.util.ArrayList<>(previous);
         fix20.set(1, "streamsreflowing@2.12.8-fix20");
         assertTrue(keys.legacy().contains(ModSetFingerprint.of(fix20)));
