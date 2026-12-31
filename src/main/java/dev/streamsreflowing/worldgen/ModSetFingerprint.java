@@ -2,6 +2,7 @@ package dev.streamsreflowing.worldgen;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.loader.api.FabricLoader;
@@ -12,6 +13,8 @@ public final class ModSetFingerprint {
     private static final Set<String> NON_TERRAIN = Set.of(
             "java", "streamsreflowing", "plaincraft-autotune", "plaincraft-worldgen-config-menu",
             "livingwind", "diorama", "voxy", "vss", "plaincraft_voxy_homeostaticseasons_compat");
+    // 此批戒指和随身听只注册物品与客户端功能。未知发行版仍按通常规则校验。
+    private static final Set<String> ITEM_RELEASES = Set.of("daily_totem@1.6.2+1.21.1", "nws200@1.0.0+1.21.1");
 
     record Keys(long current, List<Long> legacy) {}
     private static Keys loaded;
@@ -44,11 +47,31 @@ public final class ModSetFingerprint {
         var previous = new ArrayList<String>();
         for (String entry : all) {
             String id = entry.substring(0, entry.indexOf('@'));
-            if (!clients.contains(id) && !NON_TERRAIN.contains(id)) terrain.add(entry);
-            previous.add(id.equals("streamsreflowing") ? "streamsreflowing@2.12.8-fix20" : entry);
+            // 这两次升级只改马道落块与巨树精查的接管者，沿用 fix21 的水文标识。
+            // 未列出的版本仍逐个参与指纹，不能把未知的世界生成变更一并放行。
+            String generation = switch (entry) {
+                case "plaincraft_great_wall@0.7.159-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
+                case "plaincraft-chunky-autogen@0.7.53-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                default -> entry;
+            };
+            if (!clients.contains(id) && !NON_TERRAIN.contains(id)) terrain.add(generation);
+            previous.add(id.equals("streamsreflowing") ? "streamsreflowing@2.12.8-fix20" : generation);
         }
         // fix20 把全部版本写入指纹。仅接受完整匹配的旧发布组合，仍校验种子和每项水文参数。
-        var legacy = new ArrayList<Long>();
+        var legacy = new LinkedHashSet<Long>();
+        legacy.add(of(previous));
+        // fix21 也有在物品包启用之后写出的板块。
+        long fix21 = of(terrain);
+        if (terrain.removeIf(ITEM_RELEASES::contains)) legacy.add(fix21);
+        // fix20 连客户端包也纳入了指纹。还原上一批实际发布的客户端组合后再尝试历史迁移。
+        previous.removeIf(ITEM_RELEASES::contains);
+        previous.replaceAll(entry -> switch (entry) {
+            case "plaincraft-autotune@0.1.36-local" -> "plaincraft-autotune@0.1.35-local";
+            case "opticores@1.1.1+plaincraft.sodium0813" -> "opticores@1.1.1";
+            case "plaincraft_pack_bootstrap@0.4.1-menu-v5" -> "plaincraft_pack_bootstrap@0.4.0-photon-profile-v4";
+            case "plaincraft-worldgen-config-menu@0.3.5-local" -> "plaincraft-worldgen-config-menu@0.3.4-local";
+            default -> entry;
+        });
         legacy.add(of(previous));
         int compat = previous.indexOf("plaincraft_voxy_homeostaticseasons_compat@0.2.2-local");
         if (compat >= 0) {

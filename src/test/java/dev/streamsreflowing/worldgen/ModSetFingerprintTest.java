@@ -48,6 +48,34 @@ class ModSetFingerprintTest {
     }
 
     @Test
+    void wallWalkwayAndTreeReadFixesCanReuseThePreviousRiverPlan() {
+        var clients = Set.of("opticores", "plaincraft_pack_bootstrap");
+        var previous = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix21",
+                "plaincraft_great_wall@0.7.158-api-standardization", "plaincraft-chunky-autogen@0.7.52-chunky-runtime",
+                "plaincraft-autotune@0.1.35-local", "opticores@1.1.1", "plaincraft_pack_bootstrap@0.4.0-photon-profile-v4");
+        var next = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix22",
+                "plaincraft_great_wall@0.7.159-api-standardization", "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
+                "plaincraft-autotune@0.1.36-local", "opticores@1.1.1+plaincraft.sodium0813", "plaincraft_pack_bootstrap@0.4.1-menu-v5");
+        var keys = ModSetFingerprint.keysFor(next, clients);
+        assertEquals(ModSetFingerprint.keysFor(previous, clients).current(), keys.current());
+        var fix20 = new java.util.ArrayList<>(previous);
+        fix20.set(1, "streamsreflowing@2.12.8-fix20");
+        assertTrue(keys.legacy().contains(ModSetFingerprint.of(fix20)));
+        var future = new java.util.ArrayList<>(next);
+        future.set(2, "plaincraft_great_wall@future");
+        assertNotEquals(keys.current(), ModSetFingerprint.keysFor(future, clients).current());
+    }
+
+    @Test
+    void itemOnlyReleasePreservesBothPreviousPlateFormatsButUnknownBuildsInvalidate() {
+        var items = List.of("minecraft@1.21.1", "daily_totem@1.6.2+1.21.1", "nws200@1.0.0+1.21.1");
+        var keys = ModSetFingerprint.keysFor(items, Set.of());
+        assertEquals(ModSetFingerprint.of(List.of("minecraft@1.21.1")), keys.current());
+        assertTrue(keys.legacy().contains(ModSetFingerprint.of(items)));
+        assertNotEquals(keys.current(), ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", "daily_totem@2"), Set.of()).current());
+    }
+
+    @Test
     void clientAndPerformanceChangesKeepTheSameRiverPlan() {
         var before = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", "tectonic@1", "livingwind@1.4.2",
                 "plaincraft-autotune@0.1.34-local", "streamsreflowing@2.12.8-fix20", "vss@1"), Set.of());
