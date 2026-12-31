@@ -106,6 +106,11 @@ implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STARTING.register(server -> RegenPending.applyAtBoot(server));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            var overworld = server.overworld();
+            if (overworld != null) {
+                var engine = StreamsWorldgen.engineIfPresent(overworld);
+                if (engine != null) engine.setStartupStructureChecks(false);
+            }
             String at;
             if (streamFluidRegistered) {
                 FlowingFluidsCompat.exemptFluids(server, StreamFluids.SOURCE, StreamFluids.FLOWING);

@@ -71,6 +71,7 @@ public final class RiverEngine {
     private final ThreadLocal<double[]> r = ThreadLocal.withInitial(() -> new double[2]);
     private volatile BuildListener t;
     private volatile java.util.function.BooleanSupplier speculativePrefetch = () -> true;
+    private volatile boolean startupStructureChecks;
     private static final AtomicInteger v = new AtomicInteger();
     private static volatile long w = System.nanoTime() - 60000000000L;
     private static final int x = 4;
@@ -183,6 +184,15 @@ public final class RiverEngine {
     }
 
     public boolean speculativePrefetchAllowed() { return !isClosed() && speculativePrefetch.getAsBoolean(); }
+
+    /** 启动期间结构试摆可能经 C2ME 转到其他线程，许可随本世界引擎走。 */
+    public void setStartupStructureChecks(boolean startup) {
+        startupStructureChecks = startup;
+    }
+
+    public boolean publishedStructuresOnly(boolean survey) {
+        return survey || startupStructureChecks;
+    }
 
     public void close() {
         plates.close();

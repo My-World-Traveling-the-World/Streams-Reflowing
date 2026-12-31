@@ -19,6 +19,37 @@ import org.junit.jupiter.api.Test;
 
 /** 水流网格的实际需求不受推测预取许可限制，被动扫描则不能抢先建板。 */
 class StreamPrefetcherTest {
+    @Test void startupStructurePolicyFollowsTheEngineAcrossWorkersAndLeavesChunkDemandActive() throws Exception {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("应使用已存河网"));
+        var key = new PlateKey(-7, 1);
+        var network = NetworkTracer.assemble(key, List.of(), List.of(), config);
+        var loads = new AtomicInteger();
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey plate) {
+                assertEquals(key, plate);
+                loads.incrementAndGet();
+                return network;
+            }
+            @Override public void save(PlateKey plate, RiverNetwork value) { fail("不应重复写入"); }
+        });
+        try {
+            assertFalse(engine.publishedStructuresOnly(false));
+            engine.setStartupStructureChecks(true);
+            assertTrue(CompletableFuture.supplyAsync(() -> engine.publishedStructuresOnly(false)).get(5, TimeUnit.SECONDS));
+            assertEquals(0, loads.get());
+            StreamPrefetcher.requestPlates(engine, new PlateKey[]{key}, PlateSource.CHUNK_STEP).get(5, TimeUnit.SECONDS);
+            assertEquals(1, loads.get());
+            assertTrue(engine.platesReady(new PlateKey[]{key}));
+            engine.setStartupStructureChecks(false);
+            assertFalse(engine.publishedStructuresOnly(false));
+            assertTrue(engine.publishedStructuresOnly(true));
+        } finally {
+            engine.close();
+            StreamPrefetcher.clearPending();
+        }
+    }
+
     @Test void repeatedDemandSharesOneQueuedGridOwner() {
         var engine = new RiverEngine(41, StreamsConfig.defaults(),
                 (x, z) -> fail("排队期间不应采样"));

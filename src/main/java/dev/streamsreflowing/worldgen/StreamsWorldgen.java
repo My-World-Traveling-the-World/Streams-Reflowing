@@ -409,7 +409,10 @@ public final class StreamsWorldgen {
     public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox, boolean survey) {
         RiverEngine riverEngine = engineForGeneration(state);
         if (riverEngine == null) return false;
-        if (survey) return riverEngine.testPublishedFootprint(() -> checkFootprint(riverEngine, boundingBox, false));
+        if (riverEngine.publishedStructuresOnly(survey)) {
+            // 结构缺证时原本也直接保留建筑。启动阶段跳过旁路预取，实际区块仍由 ChunkStepDefer 等待河网。
+            return riverEngine.testPublishedFootprint(() -> checkFootprint(riverEngine, boundingBox, false));
+        }
         return checkFootprint(riverEngine, boundingBox, true);
     }
 

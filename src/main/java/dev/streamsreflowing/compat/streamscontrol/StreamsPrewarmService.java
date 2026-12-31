@@ -133,6 +133,7 @@ public final class StreamsPrewarmService {
                 // 启用预热却没有引擎是失败，不能当成没有前置工作。
                 throw new IllegalStateException("Streams startup engine unavailable");
             }
+            context.engine().setStartupStructureChecks(true);
             List<PlateRef> plates = enumeratePlates(context, centerX, centerZ,
                     config.startupRadiusChunks());
             StreamsSamplerModeController.ensureInitialPlateCacheCapacity(plates.size());

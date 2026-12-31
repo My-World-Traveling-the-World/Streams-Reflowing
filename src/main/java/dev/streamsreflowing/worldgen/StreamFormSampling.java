@@ -1,6 +1,7 @@
 package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.Constants;
+import dev.streamsreflowing.platform.Services;
 import dev.streamsreflowing.worldgen.StreamTerrainCalibration.MutableCtx;
 import dev.streamsreflowing.core.river.RiverFlowField;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -31,13 +33,24 @@ final class StreamFormSampling {
         NoiseBasedChunkGenerator noiseBasedChunkGenerator = (NoiseBasedChunkGenerator)chunkGenerator;
         try {
             NoiseSettings noiseSettings = noiseBasedChunkGenerator.generatorSettings().value().noiseSettings().clampToHeightAccessor(serverLevel);
+            var settings = noiseBasedChunkGenerator.generatorSettings();
+            var key = new GradeSamplerCache.Key(l, serverLevel.dimension().location().toString(), chunkGenerator.getClass().getName(),
+                    settings.unwrapKey().map(k -> k.location().toString()).orElse(""),
+                    noiseSettings.minY(), noiseSettings.height(), noiseSettings.getCellWidth(), noiseSettings.getCellHeight(),
+                    chunkGenerator.getSeaLevel(), settings.value().useLegacyRandomSource(),
+                    Services.PLATFORM.gradeWindowAbove(), Services.PLATFORM.gradeWindowBelow());
+            var cache = new GradeSamplerCache(serverLevel.getServer().getWorldPath(LevelResource.ROOT), key);
+            if (cache.useReference()) {
+                Constants.LOG.info("[SR-GRADE-CALIBRATION] reuse=NO_SPEEDUP sampler=reference");
+                return terrainSampler;
+            }
             int n = noiseSettings.minY();
             int n2 = noiseSettings.minY() + noiseSettings.height();
             int n3 = Math.max(1, noiseSettings.getCellHeight());
             FieldForm fieldForm = FieldFormBuilder.build(serverLevel.registryAccess(), l, noiseBasedChunkGenerator.generatorSettings().value().useLegacyRandomSource(), randomState.router().finalDensity(), n, n2, n3);
             FormSampler formSampler = new FormSampler(terrainSampler, fieldForm, n, n2, n3, Math.max(1, noiseSettings.getCellWidth()), 0.0, noiseBasedChunkGenerator.getSeaLevel());
             RiverFlowField.BiomeClass biomeClass = RiverFlowFields.classifierFor(serverLevel);
-            if (!StreamFormSampling.a(terrainSampler, formSampler, randomState.router().finalDensity(), biomeClass)) {
+            if (!validate(terrainSampler, formSampler, randomState.router().finalDensity(), biomeClass, cache)) {
                 StreamFormSampling.a(terrainSampler, formSampler, biomeClass);
                 return terrainSampler;
             }
@@ -153,17 +166,19 @@ final class StreamFormSampling {
     }
 
     /** 含水层回退只重测候选，宿主故障和有效陆地不足无法靠候选开关修复。 */
-    private static boolean a(TerrainSampler reference, TerrainSampler candidate,
-            DensityFunction density, RiverFlowField.BiomeClass biomes) {
+    private static boolean validate(TerrainSampler reference, TerrainSampler candidate,
+            DensityFunction density, RiverFlowField.BiomeClass biomes, GradeSamplerCache cache) {
         FormSampler form = candidate instanceof FormSampler value ? value : null;
         if (form != null) form.setAquiferHandBack(false);
         var calibration = new GradeSamplerCalibration(reference, biomes);
         var verdict = calibration.judge(candidate);
         reportVerdict(verdict, false);
         if (!verdict.accepted() && verdict.canRetryAquifer() && form != null) {
+            var first = verdict.reason();
             form.setAquiferHandBack(true);
             verdict = calibration.judgeRetry(candidate, verdict);
             reportVerdict(verdict, true);
+            cache.remember(first, verdict.reason());
             if (!verdict.accepted()) form.setAquiferHandBack(false);
         }
         if (verdict.reason() == GradeSamplerCalibration.Reason.INACCURATE
