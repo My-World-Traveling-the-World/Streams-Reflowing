@@ -1,11 +1,12 @@
 package dev.streamsreflowing.core.terrain;
 
 import dev.streamsreflowing.core.ColumnKey;
+import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
 
 /** 按查询语义缓存列高；显式等价的接口共享结果和在途计算，其余接口独立。 */
@@ -45,11 +46,11 @@ public final class CachingTerrainSampler implements TerrainSampler {
 
     @Override public double height(int x, int z) { return heights.get(x, z); }
     @Override public double knownGridHeight(int x, int z) {
-        Double cached = heights.values.get(ColumnKey.of(x, z));
+        Height cached = heights.cached(ColumnKey.of(x, z));
         if (cached == null) return delegate.knownGridHeight(x, z);
         // 真正的 NaN 仍交给常规缓存读取，只在最终返回结果时记一次命中。
-        if (!cached.isNaN()) hits.increment();
-        return cached;
+        if (!Double.isNaN(cached.value)) hits.increment();
+        return cached.value;
     }
 
     @Override public double sampleGridHeight(int x, int z) {
@@ -95,13 +96,26 @@ public final class CachingTerrainSampler implements TerrainSampler {
         double sample(int x, int z);
     }
 
+    /** 一个节点同时供查询和 FIFO 使用。并发读者只会看到完整的键值，淘汰时只缩短链尾。 */
+    private static final class Height {
+        final long key;
+        final double value;
+        volatile Height next;
+
+        Height(long key, double value, Height next) {
+            this.key = key;
+            this.value = value;
+            this.next = next;
+        }
+    }
+
     /** 容量只限制已完成结果；在途条目在成功、哨兵返回或异常后均移除。 */
     private final class ColumnCache {
         private final int capacity;
         private final double uncachedHeight;
         private final ColumnQuery query;
-        private final ConcurrentHashMap<Long, Double> values = new ConcurrentHashMap<>();
-        private final ConcurrentLinkedQueue<Long> insertionOrder = new ConcurrentLinkedQueue<>();
+        private volatile AtomicReferenceArray<Height> values;
+        private final ArrayDeque<Height> insertionOrder = new ArrayDeque<>();
         private final ConcurrentHashMap<Long, CompletableFuture<Double>> pending = new ConcurrentHashMap<>();
 
         private ColumnCache(int capacity, double uncachedHeight, ColumnQuery query) {
@@ -110,27 +124,63 @@ public final class CachingTerrainSampler implements TerrainSampler {
             this.query = query;
         }
 
+        private Height cached(long key) {
+            var table = values;
+            if (table == null) return null;
+            Height entry = table.get((int) key & (table.length() - 1));
+            while (entry != null && entry.key != key) entry = entry.next;
+            return entry;
+        }
+
+        // pending 保证同键只有一个写入者。计算和等待都在锁外，命中走无锁读。
+        private synchronized void remember(long key, double value) {
+            if (capacity == 0) return;
+            var table = values;
+            if (table == null) {
+                // ColumnKey 已混合。只给实际使用的查询分配桶，正式配置每表最多 262144 列。
+                table = new AtomicReferenceArray<>(Integer.highestOneBit(Math.min(capacity, 262144)));
+                values = table;
+            }
+            int mask = table.length() - 1;
+            if (insertionOrder.size() == capacity) {
+                Height oldest = insertionOrder.removeFirst();
+                int bucket = (int) oldest.key & mask;
+                Height head = table.get(bucket);
+                if (head == oldest) {
+                    table.set(bucket, null);
+                } else {
+                    // 新项插在链首，全局最早写入的项一定处于所属桶的末尾。
+                    while (head.next != oldest) head = head.next;
+                    head.next = null;
+                }
+            }
+            int bucket = (int) key & mask;
+            Height entry = new Height(key, value, table.get(bucket));
+            insertionOrder.addLast(entry);
+            table.set(bucket, entry);
+        }
+
         double get(int x, int z) {
             return get(x, z, query);
         }
 
         double get(int x, int z, ColumnQuery source) {
             long key = ColumnKey.of(x, z);
-            Double cached = values.get(key);
+            Height cached = cached(key);
             if (cached != null) {
                 hits.increment();
-                return cached;
+                return cached.value;
             }
             var result = new CompletableFuture<Double>();
             var existing = pending.putIfAbsent(key, result);
             if (existing != null) return await(existing);
             try {
                 // 首次查表与认领之间，上一位计算者可能已完成并撤下在途条目。
-                cached = values.get(key);
+                cached = cached(key);
                 if (cached != null) {
                     hits.increment();
-                    result.complete(cached);
-                    return cached;
+                    result.complete(cached.value);
+                    return cached.value;
                 }
                 long started = System.nanoTime();
                 computations.increment();
@@ -141,13 +191,8 @@ public final class CachingTerrainSampler implements TerrainSampler {
                     computeNanos.add(System.nanoTime() - started);
                 }
                 if (sampled != uncachedHeight) {
-                    values.put(key, sampled);
+                    remember(key, sampled);
                     misses.increment();
-                    insertionOrder.offer(key);
-                    Long oldest;
-                    while (values.size() > capacity && (oldest = insertionOrder.poll()) != null) {
-                        values.remove(oldest);
-                    }
                 }
                 result.complete(sampled);
                 return sampled;

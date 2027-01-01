@@ -28,6 +28,47 @@ class PlateRiverCacheTest {
     private static final PlateKey OTHER = new PlateKey(1, -3);
     private static final RiverNetwork NETWORK = new RiverNetwork(KEY, List.of(), null, List.of());
 
+    @Test void startupCenterRemainsPublishedAcrossEvictionAndTheRuntimeCapacityDrop() {
+        var limit = new AtomicInteger(1024);
+        try (var cache = new PlateRiverCache(limit::get)) {
+            cache.setStartupCenter(KEY);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    var key = new PlateKey(KEY.cx() + dx, KEY.cz() + dz);
+                    assertTrue(cache.restoreIfIdle(key, NETWORK));
+                }
+            }
+            for (int i = 9; i < 1156; i++) {
+                cache.get(new PlateKey(i, 0), () -> NETWORK, PlateRiverCacheTest::unexpectedBuild);
+            }
+            assertEquals(1024, cache.size());
+            assertFalse(cache.isReady(new PlateKey(9, 0)));
+            limit.set(128);
+            assertTrue(cache.restoreIfIdle(OTHER, NETWORK));
+            assertEquals(128, cache.size());
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    assertSame(NETWORK, cache.peek(new PlateKey(KEY.cx() + dx, KEY.cz() + dz)));
+                }
+            }
+            cache.setStartupCenter(null);
+            for (int i = 0; i < 128; i++) cache.restoreIfIdle(new PlateKey(i, 1), NETWORK);
+            assertNull(cache.peek(KEY));
+            assertEquals(128, cache.size());
+        }
+    }
+
+    @Test void startupCenterFallsBackToFifoWhenTheCacheCannotHoldNineNeighborsAndADemand() {
+        try (var cache = new PlateRiverCache(() -> 1)) {
+            cache.setStartupCenter(KEY);
+            cache.restoreIfIdle(KEY, NETWORK);
+            cache.restoreIfIdle(OTHER, NETWORK);
+            assertNull(cache.peek(KEY));
+            assertSame(NETWORK, cache.peek(OTHER));
+            assertEquals(1, cache.size());
+        }
+    }
+
     @Test void syncPrewarmCanClaimAQueuedPlateWithoutBuildingItTwice() {
         var queue = new ArrayDeque<Runnable>();
         try (var cache = new PlateRiverCache(() -> 4)) {

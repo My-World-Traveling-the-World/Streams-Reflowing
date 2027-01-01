@@ -14,7 +14,14 @@ import java.lang.reflect.Field;
 import java.util.AbstractList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.structures.BuriedTreasurePieces.BuriedTreasurePiece;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -275,7 +282,8 @@ class RiverPlanHeightPolicyTest {
         StreamsPrewarmConfig previous = StreamsPrewarmConfig.current();
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup().asGetterLookup();
+        var registries = net.minecraft.data.registries.VanillaRegistries.createLookup();
+        var lookup = registries.asGetterLookup();
         var state = net.minecraft.world.level.levelgen.RandomState.create(
                 lookup, net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD, 41);
         Field routesField = StreamsWorldgen.class.getDeclaredField("WORLDGEN_ENGINES");
@@ -303,7 +311,20 @@ class RiverPlanHeightPolicyTest {
             var south = box.moved(0, 0, 36);
             var group = new BoundingBox(-3, 65, -39, 3, 90, 39);
             assertTrue(StreamsWorldgen.structureFootprintOnStream(state, group));
+            var village = registries.lookupOrThrow(Registries.STRUCTURE).getOrThrow(BuiltinStructures.VILLAGE_PLAINS).value();
+            var bank = new BuriedTreasurePiece(new BlockPos(0, 80, 29));
+            var single = new StructureStart(village, new ChunkPos(0, 1), 0, new PiecesContainer(List.of(bank)));
+            assertEquals(17, single.getBoundingBox().minZ(), "原版地形适配向外扩展 12 格");
+            assertTrue(StreamsWorldgen.structureFootprintOnStream(state, single.getBoundingBox()));
+            assertFalse(StreamsWorldgen.structureFootprintOnStream(state, bank.getBoundingBox()));
+            var submerged = new BuriedTreasurePiece(new BlockPos(0, 80, 0));
+            var wet = new StructureStart(village, new ChunkPos(0, 0), 0, new PiecesContainer(List.of(submerged)));
+            var underground = new BuriedTreasurePiece(new BlockPos(0, 63, 0));
+            var deep = new StructureStart(village, new ChunkPos(0, 0), 0, new PiecesContainer(List.of(underground)));
             for (boolean survey : new boolean[]{true, false}) {
+                assertFalse(StreamsWorldgen.structureStartOnStream(state, single, survey), "单件结构只按实际占地留边");
+                assertFalse(StreamsWorldgen.structureStartOnStream(state, deep, survey), "地下单件只按实际高度判断");
+                assertTrue(StreamsWorldgen.structureStartOnStream(state, wet, survey), "占用河槽时仍需避让");
                 assertFalse(StreamsWorldgen.structureFootprintOnStream(state, group, survey, List.of(north, south)),
                         "两岸房屋之间的空地允许过水");
                 assertTrue(StreamsWorldgen.structureFootprintOnStream(state, group, survey, List.of(north, box, south)),

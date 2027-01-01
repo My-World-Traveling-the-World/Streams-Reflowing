@@ -48,6 +48,29 @@ class ModSetFingerprintTest {
     }
 
     @Test
+    void mergedVoxyRestoresTheSameLegacyPlateAsTheStandaloneCompat() {
+        var clients = Set.of("plaincraft_pack_bootstrap", "plaincraft-muonium-quiet");
+        var merged = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix25", "voxy@0.2.15-beta",
+                "vss@0.3.8-fabric-1.21.1", "plaincraft-autotune@0.1.36-local", "tectonic@1",
+                "plaincraft_great_wall@0.7.162-api-standardization", "plaincraft-chunky-autogen@0.7.55-chunky-runtime",
+                "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.324", "plaincraft_adorable_hamster_food_stack_fix@0.1.2-local",
+                "plaincraft_pack_bootstrap@0.4.1-menu-v5", "plaincraft-muonium-quiet@1.0.1");
+        var previous = new java.util.ArrayList<>(List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix20",
+                "voxy@0.2.15-beta", "vss@0.3.8-fabric-1.21.1", "plaincraft-autotune@0.1.35-local", "tectonic@1",
+                "plaincraft_great_wall@0.7.158-api-standardization", "plaincraft-chunky-autogen@0.7.52-chunky-runtime",
+                "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.322", "plaincraft_adorable_hamster_food_stack_fix@0.1.1-local",
+                "plaincraft_pack_bootstrap@0.4.0-photon-profile-v4", "plaincraft-muonium-quiet@1.0.0"));
+        previous.add("plaincraft_voxy_homeostaticseasons_compat@0.2.2-local");
+        var keys = ModSetFingerprint.keysFor(merged, clients);
+        assertEquals(ModSetFingerprint.keysFor(previous, clients).current(), keys.current());
+        assertTrue(keys.legacy().contains(ModSetFingerprint.of(previous)));
+        previous.set(previous.size() - 1, "plaincraft_voxy_homeostaticseasons_compat@0.2.1-local");
+        assertTrue(keys.legacy().contains(ModSetFingerprint.of(previous)));
+        previous.set(5, "tectonic@2");
+        org.junit.jupiter.api.Assertions.assertFalse(keys.legacy().contains(ModSetFingerprint.of(previous)));
+    }
+
+    @Test
     void wallWalkwayAndTreeReadFixesCanReuseThePreviousRiverPlan() {
         var clients = Set.of("opticores", "plaincraft_pack_bootstrap");
         var previous = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix21",

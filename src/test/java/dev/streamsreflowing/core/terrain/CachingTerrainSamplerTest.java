@@ -2,6 +2,7 @@ package dev.streamsreflowing.core.terrain;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.streamsreflowing.core.ColumnKey;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -118,6 +119,54 @@ class CachingTerrainSamplerTest {
         assertEquals(3, sampler.height(1, 2));
         assertEquals(3, sampler.stats().computations());
         assertEquals(0, sampler.hits());
+    }
+
+    @Test void collisionsRetainFifoOrderAndTheOriginalHeightBits() {
+        var keys = new ArrayList<Integer>();
+        for (int x = -200; keys.size() < 7; x++) {
+            if ((ColumnKey.of(x, 6) & 3L) == 0) keys.add(x);
+        }
+        var sampler = new CachingTerrainSampler((x, z) -> x == keys.get(1) ? -0.0
+                : x == keys.get(2) ? Double.NaN : x, 5);
+        for (int i = 0; i < 5; i++) sampler.height(keys.get(i), 6);
+        assertEquals(keys.getFirst().doubleValue(), sampler.height(keys.getFirst(), 6));
+        sampler.height(keys.get(5), 6);
+        assertTrue(Double.isNaN(sampler.knownGridHeight(keys.getFirst(), 6)));
+        assertEquals(-0.0, sampler.height(keys.get(1), 6));
+        assertTrue(Double.isNaN(sampler.height(keys.get(2), 6)));
+        sampler.height(keys.get(6), 6);
+        assertTrue(Double.isNaN(sampler.knownGridHeight(keys.get(1), 6)));
+        assertEquals(7, sampler.stats().computations());
+        var disabled = new CachingTerrainSampler((x, z) -> 63, 0);
+        assertEquals(63, disabled.height(0, 0));
+        assertEquals(63, disabled.height(0, 0));
+        assertEquals(2, disabled.stats().computations());
+    }
+
+    @Test void concurrentEvictionNeverReturnsAnotherColumnsValue() throws Exception {
+        var sampler = new CachingTerrainSampler((x, z) -> x * 65536.0 + z, 19);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(6)) {
+            var workers = new ArrayList<Future<?>>();
+            for (int i = 0; i < 6; i++) {
+                int offset = i * 7;
+                workers.add(pool.submit(() -> {
+                    await(start);
+                    for (int j = 0; j < 4000; j++) {
+                        int x = (offset + j) % 61 - 30;
+                        int z = x * 3;
+                        assertEquals(x * 65536.0 + z, sampler.height(x, z));
+                    }
+                }));
+            }
+            start.countDown();
+            for (var worker : workers) worker.get(10, TimeUnit.SECONDS);
+        }
+        int retained = 0;
+        for (int x = -30; x <= 30; x++) {
+            if (!Double.isNaN(sampler.knownGridHeight(x, x * 3))) retained++;
+        }
+        assertEquals(19, retained);
     }
 
     @Test void declaredAliasesShareOnlyTheProvenQueries() {

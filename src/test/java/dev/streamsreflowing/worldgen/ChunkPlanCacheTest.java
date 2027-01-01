@@ -1,6 +1,8 @@
 package dev.streamsreflowing.worldgen;
 
 import dev.streamsreflowing.core.compose.ColumnPlan;
+import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.config.StreamsConfig;
 import java.util.HashMap;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
@@ -8,6 +10,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 保留完整键/身份与取走语义；32项容量不因几何方向而坍缩。 */
 class ChunkPlanCacheTest {
+    @Test void sameSeedEnginesKeepIndependentPlanIdentities() {
+        var first = new RiverEngine(41, StreamsConfig.defaults(), (x, z) -> 64);
+        var second = new RiverEngine(41, StreamsConfig.defaults(), (x, z) -> 64);
+        try {
+            var plans = new ColumnPlan[] { ColumnPlan.NONE };
+            ChunkPlanCache.put(first, -16, 32, plans);
+            assertNotSame(first, first.chunkPlanIdentity());
+            assertNotSame(first.chunkPlanIdentity(), second.chunkPlanIdentity());
+            assertNull(ChunkPlanCache.take(second, -16, 32));
+            assertSame(plans, ChunkPlanCache.take(first, -16, 32));
+        } finally {
+            first.close();
+            second.close();
+            ChunkPlanCache.clear();
+        }
+    }
+
     @Test void heightChangeInvalidatesCachedPlansWithoutRebuildingTheEngine() throws Exception {
         var current = dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmConfig.class
                 .getDeclaredField("current");

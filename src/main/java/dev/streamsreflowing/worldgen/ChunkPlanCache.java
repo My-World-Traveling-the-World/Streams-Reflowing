@@ -20,6 +20,10 @@ public final class ChunkPlanCache {
         return (long)(n >> 4) << 32 ^ (long)(n2 >> 4) & 0xFFFFFFFFL;
     }
 
+    private static Object owner(RiverEngine engine) {
+        return engine == null ? null : engine.chunkPlanIdentity();
+    }
+
     private static Ring ring() {
         Ring ring = RING.get();
         int ceiling = StreamsPrewarmConfig.current().maxRiverPlanY();
@@ -34,21 +38,21 @@ public final class ChunkPlanCache {
     public static void put(RiverEngine riverEngine, int n, int n2, ColumnPlan[] columnPlanArray) {
         Ring ring = ChunkPlanCache.ring();
         long l = ChunkPlanCache.a(n, n2);
-        ring.table.put(riverEngine, l, columnPlanArray);
+        ring.table.put(owner(riverEngine), l, columnPlanArray);
     }
 
     public static ColumnPlan[] get(RiverEngine riverEngine, int n, int n2) {
         if (riverEngine != null && !riverEngine.streamsEnabled()) return null;
         Ring ring = ChunkPlanCache.ring();
         long l = ChunkPlanCache.a(n, n2);
-        return ring.table.get(riverEngine, l, false);
+        return ring.table.get(owner(riverEngine), l, false);
     }
 
     public static ColumnPlan[] take(RiverEngine riverEngine, int n, int n2) {
         if (riverEngine != null && !riverEngine.streamsEnabled()) return null;
         Ring ring = ChunkPlanCache.ring();
         long l = ChunkPlanCache.a(n, n2);
-        return ring.table.get(riverEngine, l, true);
+        return ring.table.get(owner(riverEngine), l, true);
     }
 
     public static void clear() {

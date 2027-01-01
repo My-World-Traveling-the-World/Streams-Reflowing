@@ -15,6 +15,8 @@ public final class ModSetFingerprint {
             "livingwind", "diorama", "voxy", "vss", "plaincraft_voxy_homeostaticseasons_compat");
     // 此批戒指和随身听只注册物品与客户端功能。未知发行版仍按通常规则校验。
     private static final Set<String> ITEM_RELEASES = Set.of("daily_totem@1.6.2+1.21.1", "nws200@1.0.0+1.21.1");
+    private static final String ROAD_BASE = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.322";
+    private static final String ROAD_SNAPSHOT = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.325";
 
     record Keys(long current, List<Long> legacy) {}
     private static Keys loaded;
@@ -52,10 +54,15 @@ public final class ModSetFingerprint {
             String generation = switch (entry) {
                 case "plaincraft_great_wall@0.7.159-api-standardization",
                         "plaincraft_great_wall@0.7.160-api-standardization",
-                        "plaincraft_great_wall@0.7.161-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
-                case "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.323" -> "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.322";
+                        "plaincraft_great_wall@0.7.161-api-standardization",
+                        "plaincraft_great_wall@0.7.162-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
+                case "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.323",
+                        "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.324",
+                        ROAD_SNAPSHOT -> ROAD_BASE;
                 case "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
-                        "plaincraft-chunky-autogen@0.7.54-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                        "plaincraft-chunky-autogen@0.7.54-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.55-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                case "plaincraft_adorable_hamster_food_stack_fix@0.1.2-local" -> "plaincraft_adorable_hamster_food_stack_fix@0.1.1-local";
                 default -> entry;
             };
             if (!clients.contains(id) && !NON_TERRAIN.contains(id)) terrain.add(generation);
@@ -67,17 +74,30 @@ public final class ModSetFingerprint {
         // fix21 也有在物品包启用之后写出的板块。
         long fix21 = of(terrain);
         if (terrain.removeIf(ITEM_RELEASES::contains)) legacy.add(fix21);
+        // 先换道路、后换河流的存档可能由 fix25 按 .325 原始版本写过部分板块。
+        if (all.contains(ROAD_SNAPSHOT) && terrain.contains(ROAD_BASE)) {
+            var interim = new ArrayList<>(terrain);
+            interim.set(interim.indexOf(ROAD_BASE), ROAD_SNAPSHOT);
+            legacy.add(of(interim));
+        }
         // fix20 连客户端包也纳入了指纹。还原上一批实际发布的客户端组合后再尝试历史迁移。
         previous.removeIf(ITEM_RELEASES::contains);
         previous.replaceAll(entry -> switch (entry) {
             case "plaincraft-autotune@0.1.36-local" -> "plaincraft-autotune@0.1.35-local";
             case "opticores@1.1.1+plaincraft.sodium0813" -> "opticores@1.1.1";
             case "plaincraft_pack_bootstrap@0.4.1-menu-v5" -> "plaincraft_pack_bootstrap@0.4.0-photon-profile-v4";
+            case "plaincraft-muonium-quiet@1.0.1" -> "plaincraft-muonium-quiet@1.0.0";
             case "plaincraft-worldgen-config-menu@0.3.5-local",
                     "plaincraft-worldgen-config-menu@0.3.6-local" -> "plaincraft-worldgen-config-menu@0.3.4-local";
             default -> entry;
         });
         legacy.add(of(previous));
+        // 本地 Voxy 已内置季节兼容逻辑。fix20 的全量指纹仍包含当时的独立兼容包。
+        if (previous.contains("voxy@0.2.15-beta")
+                && previous.stream().noneMatch(entry -> entry.startsWith("plaincraft_voxy_homeostaticseasons_compat@"))) {
+            previous.add("plaincraft_voxy_homeostaticseasons_compat@0.2.2-local");
+            legacy.add(of(previous));
+        }
         int compat = previous.indexOf("plaincraft_voxy_homeostaticseasons_compat@0.2.2-local");
         if (compat >= 0) {
             previous.set(compat, "plaincraft_voxy_homeostaticseasons_compat@0.2.1-local");

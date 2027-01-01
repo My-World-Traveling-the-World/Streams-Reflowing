@@ -25,6 +25,7 @@ public final class PlateRiverCache implements AutoCloseable {
     private final ArrayDeque<PlateKey> completed = new ArrayDeque<>();
     private final Object gate = new Object();
     private final IntSupplier capacity;
+    private PlateKey startupCenter;
     private volatile boolean closed;
 
     private static final class Entry {
@@ -36,6 +37,13 @@ public final class PlateRiverCache implements AutoCloseable {
 
     public PlateRiverCache(IntSupplier capacity) {
         this.capacity = capacity;
+    }
+
+    /** 出生点附近的结构检查只读已发布河网，保留中心九板直到服务器启动完成。 */
+    public void setStartupCenter(PlateKey center) {
+        synchronized (gate) {
+            if (!closed) startupCenter = center;
+        }
     }
 
     public RiverNetwork get(PlateKey key, Supplier<RiverNetwork> build, Supplier<RiverNetwork> timeoutBuild) {
@@ -143,7 +151,17 @@ public final class PlateRiverCache implements AutoCloseable {
         completed.addLast(key);
         // 缓存预算只针对已发布的河网；驱逐在途项会让同一板块被重复计算。
         int limit = capacity.getAsInt();
-        while (completed.size() > limit) entries.remove(completed.removeFirst());
+        while (completed.size() > limit) {
+            PlateKey oldest = completed.removeFirst();
+            // 九板也计入容量。小缓存至少留一个普通槽，避免一直轮转受保护的键。
+            if (startupCenter != null && limit > 9
+                    && Math.abs((long) oldest.cx() - startupCenter.cx()) <= 1
+                    && Math.abs((long) oldest.cz() - startupCenter.cz()) <= 1) {
+                completed.addLast(oldest);
+            } else {
+                entries.remove(oldest);
+            }
+        }
     }
 
     public boolean contains(PlateKey key) {
@@ -174,6 +192,7 @@ public final class PlateRiverCache implements AutoCloseable {
         synchronized (gate) {
             if (closed) return;
             closed = true;
+            startupCenter = null;
             for (Entry entry : entries.values()) if (entry.ready == null) unfinished.add(entry);
             entries.clear();
             completed.clear();

@@ -3,6 +3,7 @@ package dev.streamsreflowing.compat;
 import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService;
 import dev.streamsreflowing.core.RiverEngine;
+import dev.streamsreflowing.core.compose.ColumnPlan;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.worldgen.FileNetworkStore;
@@ -31,7 +32,11 @@ public final class StreamsPlanProvider implements RiverPlanApi.Provider {
         return StreamsPrewarmService.startupStatus(level.getLevel());
     }
 
-    private record EngineSession(RiverEngine engine, ServerLevel level) implements RiverPlanApi.Session {
+    record EngineSession(RiverEngine engine, ServerLevel level) implements RiverPlanApi.Session {
+        private static final RiverPlanApi.Column EMPTY_COLUMN = columnOf(ColumnPlan.NONE);
+        private static final RiverPlanApi.Lake EMPTY_LAKE =
+                new RiverPlanApi.Lake(false, Integer.MIN_VALUE, Integer.MIN_VALUE);
+
         @Override public Object identity() { return engine; }
         @Override public RiverPlanApi.MacroWaterScope macroWaterScope() {
             int radius = StreamsPrewarmService.completedRadiusBlocks(level);
@@ -43,13 +48,17 @@ public final class StreamsPlanProvider implements RiverPlanApi.Provider {
             return new RiverPlanApi.MacroWaterScope(radius, rules);
         }
         @Override public RiverPlanApi.Column column(int x, int z) {
-            var plan = engine.plan(x, z);
+            // 道路与长城只取断面。横向流速修正的两次额外采样留给实际施工。
+            var plan = engine.planLean(x, z);
+            return plan == ColumnPlan.NONE ? EMPTY_COLUMN : columnOf(plan);
+        }
+        private static RiverPlanApi.Column columnOf(ColumnPlan plan) {
             return new RiverPlanApi.Column(plan.inChannel(), plan.inCorridor(), plan.waterSurfaceY(),
                     plan.bedY(), plan.distance(), plan.width());
         }
         @Override public RiverPlanApi.Lake lake(int x, int z) {
             var lake = engine.lakeAt(x, z);
-            return lake == null ? new RiverPlanApi.Lake(false, Integer.MIN_VALUE, Integer.MIN_VALUE)
+            return lake == null ? EMPTY_LAKE
                     : new RiverPlanApi.Lake(true, lake.level(), lake.level() - Math.max(1, lake.digDepth()));
         }
         @Override public List<RiverPlanApi.Plate> platesNear(double x, double z, double radius) {

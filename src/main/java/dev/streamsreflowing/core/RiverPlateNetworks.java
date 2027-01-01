@@ -85,6 +85,11 @@ final class RiverPlateNetworks implements AutoCloseable {
         this.store = store;
     }
 
+    void setStartupCenter(PlateKey center) {
+        base.setStartupCenter(center);
+        if (connect) connected.setStartupCenter(center);
+    }
+
     RiverNetwork baseFor(PlateKey key) {
         return baseFor(key, null);
     }

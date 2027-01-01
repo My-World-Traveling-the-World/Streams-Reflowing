@@ -94,6 +94,31 @@ class FileNetworkStoreTest {
     }
 
     @Test
+    void roadSnapshotSchedulingSharesExistingRiverPlansAcrossBothUpgradeOrders() {
+        var config = StreamsConfig.defaults();
+        var key = new PlateKey(1, -3);
+        var network = sampleNetwork(key, config);
+        var road = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.";
+        var original = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", road + "324"), Set.of());
+        var upgraded = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", road + "325"), Set.of());
+        var stored = new FileNetworkStore(dir, SEED, config, original);
+        stored.save(key, network);
+        var current = new FileNetworkStore(dir, SEED, config, upgraded);
+        assertEquals(stored.fingerprint(), current.fingerprint());
+        assertSameNetwork(network, current.load(key));
+
+        // 先更新道路时，fix25 曾把 .325 的实际版本记入河网文件。
+        long interim = ModSetFingerprint.of(List.of("minecraft@1.21.1", road + "325"));
+        new FileNetworkStore(dir, SEED, config, interim).save(key, network);
+        var unknown = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", road + "future"), Set.of());
+        assertNull(new FileNetworkStore(dir, SEED, config, unknown).load(key));
+        assertNull(new FileNetworkStore(dir, SEED + 1, config, upgraded).load(key));
+        assertNull(new FileNetworkStore(dir, SEED, config.withWetnessDryFloor(0.42), upgraded).load(key));
+        assertSameNetwork(network, current.load(key));
+        assertSameNetwork(network, new FileNetworkStore(dir, SEED, config, original.current()).load(key));
+    }
+
+    @Test
     void fileVersionMismatchDiscardsTheCacheAndForcesARebuild() throws IOException {
         StreamsConfig config = StreamsConfig.defaults();
         PlateKey key = new PlateKey(-1, 4);

@@ -63,6 +63,8 @@ import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.storage.LevelResource;
 import dev.streamsreflowing.worldgen.StreamTerrainCalibration.FastCal;
 import dev.streamsreflowing.worldgen.StreamTerrainCalibration.MutableCtx;
@@ -399,6 +401,16 @@ public final class StreamsWorldgen {
 
     public static RiverEngine engineForGeneration(RandomState state) {
         return WORLDGEN_ENGINES.find(state);
+    }
+
+    public static boolean structureStartOnStream(RandomState state, StructureStart start, boolean survey) {
+        var pieces = start.getPieces();
+        // 原版地形适配会将起点外框沿三轴各扩展 12 格。单件结构也只按实际占地加统一留边。
+        if (pieces.size() == 1) {
+            return structureFootprintOnStream(state, pieces.getFirst().getBoundingBox(), survey);
+        }
+        return structureFootprintOnStream(state, start.getBoundingBox(), survey,
+                pieces.stream().map(StructurePiece::getBoundingBox).toList());
     }
 
     public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox) {

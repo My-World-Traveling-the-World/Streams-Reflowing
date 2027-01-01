@@ -12,6 +12,7 @@ import java.util.List;
 
 public final class RiverNetwork {
     public static final int NO_LAKE = Integer.MIN_VALUE;
+    private final Object identity = new Object();
     private final PlateKey a;
     private final List<RiverSegment> b;
     private final NearestRiverIndex c;
@@ -26,6 +27,11 @@ public final class RiverNetwork {
 
     public PlateKey key() {
         return this.a;
+    }
+
+    /** 列缓存只需区分河网实例，同一板块重新装载后分配新身份。 */
+    public Object cacheIdentity() {
+        return identity;
     }
 
     public List<RiverSegment> segments() {

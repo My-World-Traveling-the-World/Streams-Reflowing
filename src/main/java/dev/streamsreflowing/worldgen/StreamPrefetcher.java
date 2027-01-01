@@ -110,7 +110,8 @@ public final class StreamPrefetcher {
     private static final boolean LANE_DIAG = Boolean.getBoolean("streamsreflowing.laneDiag");
     private static volatile long lastLaneDiagMs;
 
-    private static void a() {
+    /** 与 tick 降载共用 DEMAND_GATE，避免缩容途中急件又把核心数调高。 */
+    private static void growForDemand() {
         int n = b.getMaximumPoolSize();
         if (n < Math.min(a, 4) && b.getActiveCount() >= n) {
             int n2 = n + 1;
@@ -321,11 +322,12 @@ public final class StreamPrefetcher {
             n2 = 1;
         }
         n2 = Math.min(n2, Math.max(1, StreamsPrewarmService.runtimePrefetchThreads()));
-        if (b.getCorePoolSize() != n2 || b.getMaximumPoolSize() != n2) {
-            if (n2 >= b.getMaximumPoolSize()) {
+        synchronized (DEMAND_GATE) {
+            int current = b.getMaximumPoolSize();
+            if (n2 > current) {
                 b.setMaximumPoolSize(n2);
                 b.setCorePoolSize(n2);
-            } else {
+            } else if (n2 < current) {
                 b.setCorePoolSize(n2);
                 b.setMaximumPoolSize(n2);
             }
@@ -539,15 +541,13 @@ public final class StreamPrefetcher {
                 if (i) f.decrementAndGet();
                 throw rejected;
             }
-            if (i) StreamPrefetcher.a();
+            if (i) growForDemand();
         }
     }
 
     private static boolean urgentQueued() {
-        for (Runnable task : b.getQueue()) {
-            if (task instanceof PrioritizedTask priority && priority.b == -1) return true;
-        }
-        return false;
+        // PriorityBlockingQueue 中急件的优先级最高，无需复制并遍历整个队列。
+        return b.getQueue().peek() instanceof PrioritizedTask priority && priority.b == -1;
     }
 
     private static void prefetchPlate(RiverEngine engine, PlateKey key, long packed, int priority, PlateSource source) {

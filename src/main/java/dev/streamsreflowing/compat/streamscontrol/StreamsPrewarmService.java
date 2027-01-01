@@ -24,6 +24,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import dev.streamsreflowing.api.RiverPlanApi;
 import dev.streamsreflowing.core.RiverEngine;
 import dev.streamsreflowing.core.plate.PlateKey;
@@ -133,9 +136,10 @@ public final class StreamsPrewarmService {
                 // 启用预热却没有引擎是失败，不能当成没有前置工作。
                 throw new IllegalStateException("Streams startup engine unavailable");
             }
-            context.engine().setStartupStructureChecks(true);
             List<PlateRef> plates = enumeratePlates(context, centerX, centerZ,
                     config.startupRadiusChunks());
+            // 列表按距出生点所在格的距离排序，首板及其八邻板覆盖中心附近的跨板取样。
+            context.engine().setStartupStructureChecks(true, plates.getFirst().key());
             StreamsSamplerModeController.ensureInitialPlateCacheCapacity(plates.size());
             int workers = config.startupPlateWorkers();
             ExecutorService executor = STARTUP_EXECUTOR.get(workers);
@@ -291,58 +295,39 @@ public final class StreamsPrewarmService {
             EngineContext context = context(level);
             if (context == null) return;
             WorldState state = STATES.computeIfAbsent(level, ignored -> new WorldState());
+            List<RuntimeScan> scans = new ArrayList<>(level.players().size());
+            boolean unfinished = false;
+            for (ServerPlayer player : level.players()) {
+                var pos = player.chunkPosition();
+                RuntimeScan previous = state.playerCenters.get(player.getUUID());
+                RuntimeScan scan = RuntimeScan.at(previous,
+                        pos.x, pos.z, config.runtimeRadiusChunks(), config.runtimeStrideChunks());
+                if (scan != previous) state.playerCenters.put(player.getUUID(), scan);
+                scans.add(scan);
+                if (!scan.complete) unfinished = true;
+            }
+            state.playerCenters.keySet().removeIf(uuid -> !isOnline(level, uuid));
+            if (!unfinished && state.runtimeWork.retryCount() == 0) return;
+
             int scheduled = 0;
             Set<PlateKey> activeCoverage = new HashSet<>();
             // 多玩家按「已扫描中心」去重，避免重复枚举并排序板块。
             Map<Long, List<PlateRef>> platesByCenter = new HashMap<>();
-            for (ServerPlayer player : level.players()) {
-                int chunkX = player.chunkPosition().x;
-                int chunkZ = player.chunkPosition().z;
-                long center = chunkKey(chunkX, chunkZ);
+            for (RuntimeScan scan : scans) {
+                long center = chunkKey(scan.chunkX, scan.chunkZ);
                 List<PlateRef> plates = platesByCenter.get(center);
                 if (plates == null) {
                     plates = enumeratePlates(context,
-                            chunkX * 16 + 8, chunkZ * 16 + 8, config.runtimeRadiusChunks());
+                            scan.chunkX * 16 + 8, scan.chunkZ * 16 + 8, scan.radiusChunks);
                     platesByCenter.put(center, plates);
                     for (PlateRef plate : plates) activeCoverage.add(plate.key());
                 }
-                Long previous = state.playerCenters.get(player.getUUID());
-                boolean retryDue = plates.stream().anyMatch(plate -> state.runtimeWork.retryDue(plate.key()));
-                if (!retryDue && previous != null && chebyshevDistance(previous, center) < config.runtimeStrideChunks()) {
-                    continue;
-                }
-                state.playerCenters.put(player.getUUID(), center);
-                int budget = MAX_RUNTIME_PLATES_PER_SCAN;
-                boolean saturated = false;
-                for (PlateRef plate : plates) {
-                    if (isReady(context, plate.key())) {
-                        state.runtimeWork.acknowledgeReady(plate.key());
-                        continue;
-                    }
-                    // 队列深度封顶:在途 plate 已经很多时不再入队,留待后续
-                    // scan 继续补,避免一次性堆积几十个 plate 的脏 chunk。
-                    if (RUNTIME_EXECUTOR.getQueue().size() + RUNTIME_EXECUTOR.getActiveCount()
-                            >= MAX_RUNTIME_QUEUE_DEPTH) {
-                        saturated = true;
-                        break;
-                    }
-                    if (budget <= 0) {
-                        saturated = true;
-                        break;
-                    }
-                    int result = scheduleRuntime(state, context, plate.key());
-                    if (result > 0) {
-                        budget--;
-                        scheduled++;
-                    } else if (result < 0) {
-                        saturated = true;
-                    }
-                }
-                if (saturated) state.playerCenters.remove(player.getUUID(), center);
+                scheduled += scan.schedule(plates, state.runtimeWork, key -> isReady(context, key),
+                        () -> RUNTIME_EXECUTOR.getQueue().size() + RUNTIME_EXECUTOR.getActiveCount(),
+                        key -> scheduleRuntime(state, context, key));
             }
             StreamsSamplerModeController.ensureRuntimePlateCacheCapacity(activeCoverage.size());
             state.runtimeWork.retainCoverage(activeCoverage);
-            state.playerCenters.keySet().removeIf(uuid -> !isOnline(level, uuid));
             if (scheduled > 0) {
                 LOGGER.info("Streams runtime prewarm queued {} plate(s); queue={}, active={}, radius={} chunks.",
                         scheduled, RUNTIME_EXECUTOR.getQueue().size(),
@@ -423,7 +408,6 @@ public final class StreamsPrewarmService {
             @Override public void build(PlateKey key) { context.engine().preparePlate(key, PlateSource.RUNTIME); }
             @Override public void retry(PlateKey key, RuntimePrewarmQueue.Reason reason,
                                         int attempt, long delayNanos, Throwable failure) {
-                state.playerCenters.clear();
                 LOGGER.warn("【河流运行期预热延后重试】 plate={} reason={} attempt={} delayMs={} failure={}",
                         key, reason, attempt, TimeUnit.NANOSECONDS.toMillis(delayNanos),
                         failure == null ? "none" : unwrap(failure).toString());
@@ -610,12 +594,49 @@ public final class StreamsPrewarmService {
         return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
-    private static int chebyshevDistance(long a, long b) {
-        int ax = (int) (a >> 32);
-        int az = (int) a;
-        int bx = (int) (b >> 32);
-        int bz = (int) b;
-        return Math.max(Math.abs(ax - bx), Math.abs(az - bz));
+    /** 每位玩家只保存扫描中心与进度。步长内沿用同一中心，保证排序后的板块下标稳定。 */
+    static final class RuntimeScan {
+        private final int chunkX;
+        private final int chunkZ;
+        private final int radiusChunks;
+        private int next;
+        private boolean complete;
+
+        private RuntimeScan(int chunkX, int chunkZ, int radiusChunks) {
+            this.chunkX = chunkX;
+            this.chunkZ = chunkZ;
+            this.radiusChunks = radiusChunks;
+        }
+
+        static RuntimeScan at(RuntimeScan previous, int x, int z, int radius, int stride) {
+            if (previous != null && previous.radiusChunks == radius
+                    && Math.max(Math.abs(x - previous.chunkX), Math.abs(z - previous.chunkZ)) < stride) {
+                return previous;
+            }
+            return new RuntimeScan(x, z, radius);
+        }
+
+        int schedule(List<PlateRef> plates, RuntimePrewarmQueue<PlateKey> work, Predicate<PlateKey> ready,
+                     IntSupplier depth, ToIntFunction<PlateKey> submit) {
+            int scheduled = 0;
+            // 扫描范围可能大于内存缓存。已走过的板只补到期重试，避免 FIFO 淘汰后反复读盘。
+            int start = work.retryCount() == 0 ? next : 0;
+            for (int index = start; index < plates.size(); index++) {
+                PlateKey key = plates.get(index).key();
+                if (index < next && !work.retryDue(key)) continue;
+                if (ready.test(key)) {
+                    work.acknowledgeReady(key);
+                } else {
+                    if (scheduled >= MAX_RUNTIME_PLATES_PER_SCAN || depth.getAsInt() >= MAX_RUNTIME_QUEUE_DEPTH) break;
+                    int result = submit.applyAsInt(key);
+                    if (result < 0) break;
+                    scheduled += result;
+                }
+                next = Math.max(next, index + 1);
+            }
+            complete = next == plates.size();
+            return scheduled;
+        }
     }
 
     private static long elapsedMillis(long started) {
@@ -631,11 +652,11 @@ public final class StreamsPrewarmService {
     private record EngineContext(RiverEngine engine, double plateScale) {
     }
 
-    private record PlateRef(PlateKey key, int x, int z) {
+    record PlateRef(PlateKey key, int x, int z) {
     }
 
     private static final class WorldState {
-        private final Map<UUID, Long> playerCenters = new ConcurrentHashMap<>();
+        private final Map<UUID, RuntimeScan> playerCenters = new ConcurrentHashMap<>();
         private final RuntimePrewarmQueue<PlateKey> runtimeWork =
                 new RuntimePrewarmQueue<>(RUNTIME_QUEUE_CAPACITY, System::nanoTime);
         private final RiverStartupReadiness startup = new RiverStartupReadiness();

@@ -25,6 +25,7 @@ public final class PlateLattice {
         int b = Integer.MIN_VALUE;
         final double[] c = new double[9];
         final double[] d = new double[9];
+        final double[] distances = new double[9];
     }
 
     private Seeds seeds(int n, int n2) {
@@ -78,7 +79,7 @@ public final class PlateLattice {
                 n4 = n6;
             }
         }
-        return new PlateKey(n3, n4);
+        return this.a(n3, n4);
     }
 
     public PlateKey[] nearestTwo(double d, double d2) {
@@ -117,7 +118,8 @@ public final class PlateLattice {
         int n = (int)Math.floor(d / this.b);
         int n2 = (int)Math.floor(d2 / this.b);
         Seeds seeds = this.seeds(n, n2);
-        double[] dArray = new double[9];
+        // 九个距离只在本次同步计算中使用。返回数组仍独立，允许调用方持有或嵌套查询。
+        double[] dArray = seeds.distances;
         double d4 = Double.MAX_VALUE;
         int n3 = 0;
         for (int i = -1; i <= 1; ++i) {
@@ -131,20 +133,14 @@ public final class PlateLattice {
             }
         }
         double d8 = d4 + 2.0 * d3;
-        int n4 = 0;
+        int selected = 0;
         for (int i = 0; i < 9; ++i) {
-            if (!(dArray[i] <= d8)) continue;
-            ++n4;
+            if (dArray[i] <= d8) selected |= 1 << i;
         }
-        PlateKey[] plateKeyArray = new PlateKey[n4];
-        int n5 = 0;
-        n3 = 0;
-        for (int i = -1; i <= 1; ++i) {
-            for (int j = -1; j <= 1; ++j) {
-                int n6 = n3++;
-                if (!(dArray[n6] <= d8)) continue;
-                plateKeyArray[n5++] = this.a(n + j, n2 + i);
-            }
+        PlateKey[] plateKeyArray = new PlateKey[Integer.bitCount(selected)];
+        for (int index = 0; selected != 0; selected &= selected - 1) {
+            int offset = Integer.numberOfTrailingZeros(selected);
+            plateKeyArray[index++] = this.a(n + offset % 3 - 1, n2 + offset / 3 - 1);
         }
         return plateKeyArray;
     }

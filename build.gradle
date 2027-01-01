@@ -6,6 +6,10 @@ version = project.mod_version
 group = project.maven_group
 base { archivesName = project.archives_base_name }
 
+jar {
+    manifest.attributes('PlainCraft-Build': 'fix26-cpu2-20270101')
+}
+
 repositories {
     mavenCentral()
     maven { url = 'https://maven.fabricmc.net/' }

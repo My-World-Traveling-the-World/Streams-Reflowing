@@ -64,6 +64,7 @@ public final class RiverEngine {
     private final WetnessSampler h;
     private final PlateLattice i;
     private final RiverPlateNetworks plates;
+    private final Object chunkPlanIdentity = new Object();
     private final double m;
     private final double n;
     private final ThreadLocal<Integer> planCeiling =
@@ -104,9 +105,10 @@ public final class RiverEngine {
         return lArray;
     });
     private final ThreadLocal<ColumnPlan[]> R = ThreadLocal.withInitial(() -> new ColumnPlan[8192]);
-    private final ThreadLocal<RiverNetwork[]> S = ThreadLocal.withInitial(() -> new RiverNetwork[8192]);
+    // 备用河槽只需与主槽比较河网身份。工作线程中的旧列不能延长整板索引的寿命。
+    private final ThreadLocal<Object[]> planNetworkIds = ThreadLocal.withInitial(() -> new Object[N]);
     private final ThreadLocal<int[]> T = ThreadLocal.withInitial(() -> new int[8192]);
-    private final ThreadLocal<RiverNetwork[]> U = ThreadLocal.withInitial(() -> new RiverNetwork[1]);
+    private final ThreadLocal<Object[]> lastNetworkId = ThreadLocal.withInitial(() -> new Object[1]);
     private final ThreadLocal<int[]> V = ThreadLocal.withInitial(() -> new int[]{-1});
     private final ThreadLocal<long[]> W = ThreadLocal.withInitial(() -> {
         long[] lArray = new long[8192];
@@ -116,6 +118,7 @@ public final class RiverEngine {
     private final ThreadLocal<ColumnPlan[]> X = ThreadLocal.withInitial(() -> new ColumnPlan[8192]);
     private volatile boolean Y = true;
     private static final int Z = 6;
+    private static final boolean CALIBRATION_DIAGNOSTICS = Boolean.getBoolean("streamsreflowing.caldiag");
     public static final AtomicInteger LEAN_CALLS = new AtomicInteger();
     private static final int aa = 4096;
     private final ThreadLocal<long[]> ab = ThreadLocal.withInitial(() -> {
@@ -178,6 +181,9 @@ public final class RiverEngine {
 
     public boolean isClosed() { return plates.isClosed(); }
 
+    /** 跨阶段传递区块计划时使用独立标识，空闲工作线程只持有标识和列值。 */
+    public Object chunkPlanIdentity() { return chunkPlanIdentity; }
+
     /** 世界层提供推测性工作的许可；真实区块请求与正式预热仍直接认领共享板块。 */
     public void setSpeculativePrefetchPermit(java.util.function.BooleanSupplier permit) {
         speculativePrefetch = java.util.Objects.requireNonNull(permit);
@@ -187,6 +193,11 @@ public final class RiverEngine {
 
     /** 启动期间结构试摆可能经 C2ME 转到其他线程，许可随本世界引擎走。 */
     public void setStartupStructureChecks(boolean startup) {
+        setStartupStructureChecks(startup, null);
+    }
+
+    public void setStartupStructureChecks(boolean startup, PlateKey center) {
+        plates.setStartupCenter(startup ? center : null);
         startupStructureChecks = startup;
     }
 
@@ -711,7 +722,7 @@ public final class RiverEngine {
         columnPlan = this.b(n, n2);
         lArray[n3] = l;
         columnPlanArray[n3] = columnPlan;
-        this.S.get()[n3] = this.U.get()[0];
+        this.planNetworkIds.get()[n3] = this.lastNetworkId.get()[0];
         this.T.get()[n3] = this.V.get()[0];
         return availablePlan(columnPlan);
     }
@@ -804,28 +815,28 @@ public final class RiverEngine {
         double d2 = (double)n2 + 0.5;
         long l = (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
         int n3 = (int)((long)n * 31L + (long)n2 & Integer.MAX_VALUE & 0x1FFFL);
-        RiverNetwork riverNetwork = null;
+        Object primaryNetworkId = null;
         int n4 = -1;
         ColumnPlan primary = cachedFullPlan(l, n3);
         if (primary != null) {
             if (!primary.inCorridor()) {
                 return null;
             }
-            riverNetwork = this.S.get()[n3];
+            primaryNetworkId = this.planNetworkIds.get()[n3];
             n4 = this.T.get()[n3];
         }
-        if (riverNetwork == null) {
+        if (primaryNetworkId == null) {
             riverSample = this.c(d, d2, this.n);
             if (riverSample == null || !this.a(riverSample)) {
                 return null;
             }
-            riverNetwork = this.U.get()[0];
+            primaryNetworkId = this.lastNetworkId.get()[0];
             n4 = riverSample.segId();
         }
         riverSample = null;
         for (PlateKey plateKey : this.i.platesWithin(d, d2, this.n)) {
             RiverNetwork riverNetwork2 = this.networkFor(plateKey);
-            RiverSample riverSample2 = riverNetwork2.sampleCoveringForeign(d, d2, this.n, riverNetwork2 == riverNetwork ? n4 : -1);
+            RiverSample riverSample2 = riverNetwork2.sampleCoveringForeign(d, d2, this.n, riverNetwork2.cacheIdentity() == primaryNetworkId ? n4 : -1);
             if (riverSample2 == null || riverSample != null && !(riverSample2.distance() < riverSample.distance())) continue;
             riverSample = riverSample2;
         }
@@ -833,9 +844,24 @@ public final class RiverEngine {
     }
 
     private int a(double d, double d2, double d3, double d4, double d5, double d6) {
-        // 只搬迁原规则；远景用冻结湖网调用同一个纯函数，不反向启动河网任务。
+        if (outletAreaHasNoLakes(d2, d3)) return insetFor(d, this.f);
         // 原始几何缓存与热改上限无关；施工和预览在查询结果处应用高度门。
         return RiverWaterGeometry.inset(d,d2,d3,d4,d5,d6,this.f.ditchInset(),this::rawLakeAt);
+    }
+
+    /** 湖口最多逆流六格，取整到列中心再留一格。跨格网边界时九个候选种子会改变，仍逐列查湖。 */
+    private boolean outletAreaHasNoLakes(double x, double z) {
+        int margin = RiverWaterGeometry.LAKE_LOOKBACK + 1;
+        double scale = this.i.scale();
+        if (Math.floor((x - margin) / scale) != Math.floor((x + margin) / scale)
+                || Math.floor((z - margin) / scale) != Math.floor((z + margin) / scale)) return false;
+        // 候选距离和最近距离各至多变化 margin，platesWithin 使用两倍半径作差值阈值。
+        // 只读已发布的基础板。缺板或存在湖泊时沿用原有回查顺序。
+        for (PlateKey key : this.i.platesWithin(x, z, this.f.gridSpacing() + margin)) {
+            RiverNetwork base = plates.peekBase(key);
+            if (base == null || !base.lakes().isEmpty()) return false;
+        }
+        return true;
     }
 
     /** 轻量计划只省去横向流向修正，主河槽和施工断面与正式计划保持一致。 */
@@ -849,7 +875,7 @@ public final class RiverEngine {
 
         ColumnPlan plan = cachedFullPlan(key, slot);
         if (plan == null) {
-            LEAN_CALLS.incrementAndGet();
+            if (CALIBRATION_DIAGNOSTICS) LEAN_CALLS.incrementAndGet();
             RiverSample sample = this.c(x + 0.5, z + 0.5, this.n);
             plan = sample == null ? ColumnPlan.NONE : this.a(x + 0.5, z + 0.5, sample, false);
         } else if (Double.compare(plan.flowDirX(), plan.fluidFlowDirX()) != 0
@@ -892,7 +918,7 @@ public final class RiverEngine {
             bl = bl3;
             bl2 = bl4;
         }
-        this.U.get()[0] = riverNetwork;
+        this.lastNetworkId.get()[0] = riverNetwork == null ? null : riverNetwork.cacheIdentity();
         this.V.get()[0] = riverSample == null ? -1 : riverSample.segId();
         return riverSample;
     }
