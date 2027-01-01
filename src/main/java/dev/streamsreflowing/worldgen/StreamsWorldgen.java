@@ -348,8 +348,8 @@ public final class StreamsWorldgen {
                         path2, l, riverEngine2.config(), ModSetFingerprint.keys());
                 riverEngine2.setNetworkStore(fileNetworkStore);
                 if (serverLevel.dimension().equals(Level.OVERWORLD)) {
-                    RiverFlowFields.initStore(path2, fileNetworkStore.fingerprint());
-                    RawFlowTileStore.initStore(path2, fileNetworkStore.fingerprint());
+                    RiverFlowFields.initStore(path2, fileNetworkStore.flowFingerprint());
+                    RawFlowTileStore.initStore(path2, fileNetworkStore.flowFingerprint());
                 }
             }
             catch (RuntimeException runtimeException2) {
@@ -406,24 +406,24 @@ public final class StreamsWorldgen {
     }
 
     public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox, boolean survey) {
+        return structureFootprintOnStream(state, boundingBox, survey, List.of());
+    }
+
+    public static boolean structureFootprintOnStream(RandomState state, BoundingBox boundingBox, boolean survey,
+                                                     List<BoundingBox> pieces) {
         RiverEngine riverEngine = engineForGeneration(state);
         if (riverEngine == null) return false;
         if (riverEngine.publishedStructuresOnly(survey)) {
             // 结构缺证时原本也直接保留建筑。启动阶段跳过旁路预取，实际区块仍由 ChunkStepDefer 等待河网。
-            return riverEngine.testPublishedFootprint(() -> checkFootprint(riverEngine, boundingBox, false));
+            return riverEngine.testPublishedFootprint(() -> checkFootprint(riverEngine, boundingBox, pieces, false));
         }
-        return checkFootprint(riverEngine, boundingBox, true);
+        return checkFootprint(riverEngine, boundingBox, pieces, true);
     }
 
-    private static boolean checkFootprint(RiverEngine riverEngine, BoundingBox boundingBox, boolean requestMissing) {
-        int n;
-        int n2;
-        int n3;
-        int n4;
-        int n5;
-        int n6 = E;
-        double d3 = (double)(boundingBox.maxX() - boundingBox.minX()) / 2.0 + (double)n6 + 1.0;
-        double d4 = (double)(boundingBox.maxZ() - boundingBox.minZ()) / 2.0 + (double)n6 + 1.0;
+    private static boolean checkFootprint(RiverEngine riverEngine, BoundingBox boundingBox,
+                                          List<BoundingBox> pieces, boolean requestMissing) {
+        double d3 = (boundingBox.maxX() - boundingBox.minX()) / 2.0 + E + 1.0;
+        double d4 = (boundingBox.maxZ() - boundingBox.minZ()) / 2.0 + E + 1.0;
         double centerX = (double)(boundingBox.minX() + boundingBox.maxX()) / 2.0;
         double centerZ = (double)(boundingBox.minZ() + boundingBox.maxZ()) / 2.0;
         // 缺板时复用上一次查询的邻板，不再按同一中心和半径重新枚举。
@@ -432,35 +432,32 @@ public final class StreamsWorldgen {
             if (requestMissing) StreamPrefetcher.requestPlates(riverEngine, plates, PlateSource.STRUCTURE);
             return false;
         }
-        int n7 = boundingBox.minX() - n6;
-        int n8 = boundingBox.maxX() + n6;
-        int n9 = boundingBox.minZ() - n6;
-        int n10 = boundingBox.maxZ() + n6;
-        for (n5 = n7; n5 <= n8; n5 += 16) {
-            for (n4 = n9; n4 <= n10; n4 += 16) {
-                if (!riverEngine.corridorNearChunk(n5, n4, n6)) continue;
-                n3 = Math.max(n7, n5 - n6);
-                n2 = Math.min(n8, n5 + 15 + n6);
-                n = Math.max(n9, n4 - n6);
-                int n11 = Math.min(n10, n4 + 15 + n6);
-                for (int i = n3; i <= n2 + 3; i += 4) {
-                    int n12 = Math.min(i, n2);
-                    for (int j = n; j <= n11 + 3; j += 4) {
-                        int n13 = Math.min(j, n11);
-                        var plan = riverEngine.planLean(n12, n13);
-                        if (!plan.inCorridor() || boundingBox.maxY() < plan.waterSurfaceY() - 6) continue;
-                        return true;
+        // 整座结构共用一次板块查询。多件结构逐件核对占地和高度，保留楼栋之间的河道。
+        if (pieces.isEmpty()) return touchesWater(riverEngine, boundingBox);
+        for (var piece : pieces) if (touchesWater(riverEngine, piece)) return true;
+        return false;
+    }
+
+    private static boolean touchesWater(RiverEngine engine, BoundingBox box) {
+        int minX = box.minX() - E, maxX = box.maxX() + E;
+        int minZ = box.minZ() - E, maxZ = box.maxZ() + E;
+        for (int x = minX; x <= maxX; x += 16) {
+            for (int z = minZ; z <= maxZ; z += 16) {
+                if (!engine.corridorNearChunk(x, z, E)) continue;
+                int lastX = Math.min(maxX, x + 15 + E);
+                int lastZ = Math.min(maxZ, z + 15 + E);
+                for (int i = Math.max(minX, x - E); i <= lastX + 3; i += 4) {
+                    for (int j = Math.max(minZ, z - E); j <= lastZ + 3; j += 4) {
+                        var plan = engine.planLean(Math.min(i, lastX), Math.min(j, lastZ));
+                        if (plan.inCorridor() && box.maxY() >= plan.waterSurfaceY() - 6) return true;
                     }
                 }
             }
         }
-        for (n5 = n7; n5 <= n8 + 7; n5 += 8) {
-            n4 = Math.min(n5, n8);
-            for (n3 = n9; n3 <= n10 + 7; n3 += 8) {
-                n2 = Math.min(n3, n10);
-                n = riverEngine.lakeSurfaceAt(n4, n2);
-                if (n == Integer.MIN_VALUE || boundingBox.maxY() < n - 6) continue;
-                return true;
+        for (int x = minX; x <= maxX + 7; x += 8) {
+            for (int z = minZ; z <= maxZ + 7; z += 8) {
+                int level = engine.lakeSurfaceAt(Math.min(x, maxX), Math.min(z, maxZ));
+                if (level != Integer.MIN_VALUE && box.maxY() >= level - 6) return true;
             }
         }
         return false;

@@ -299,6 +299,18 @@ class RiverPlanHeightPolicyTest {
             current.set(null, withCeiling(previous, 100));
             assertTrue(StreamsWorldgen.structureFootprintOnStream(state, box));
             assertTrue(StreamsWorldgen.structureFootprintOnStream(state, box, true));
+            var north = box.moved(0, 0, -36);
+            var south = box.moved(0, 0, 36);
+            var group = new BoundingBox(-3, 65, -39, 3, 90, 39);
+            assertTrue(StreamsWorldgen.structureFootprintOnStream(state, group));
+            for (boolean survey : new boolean[]{true, false}) {
+                assertFalse(StreamsWorldgen.structureFootprintOnStream(state, group, survey, List.of(north, south)),
+                        "两岸房屋之间的空地允许过水");
+                assertTrue(StreamsWorldgen.structureFootprintOnStream(state, group, survey, List.of(north, box, south)),
+                        "河上有实际构件时仍需避让");
+                assertFalse(StreamsWorldgen.structureFootprintOnStream(state, group, survey, List.of(north, box.moved(0, -36, 0))),
+                        "远处楼房的高度不能套到河床下的构件上");
+            }
             int ready = engine.cachedPlateCount();
             assertFalse(StreamsWorldgen.structureFootprintOnStream(state, box.moved(32000, 0, 0), true));
             assertEquals(ready, engine.cachedPlateCount());

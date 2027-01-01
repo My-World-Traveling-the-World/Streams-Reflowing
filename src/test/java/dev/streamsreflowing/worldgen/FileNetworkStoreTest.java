@@ -118,6 +118,28 @@ class FileNetworkStoreTest {
     }
 
     @Test
+    void channelFinishingAndInactiveSettingsReuseTheSavedRiverNetwork() throws IOException {
+        var config = StreamsConfig.defaults().withOutletBiomes("minecraft:river,#c:is_wet");
+        var key = new PlateKey(0, 0);
+        var built = sampleNetwork(key, config);
+        var original = new FileNetworkStore(dir, SEED, config, MOD_SET);
+        original.save(key, built);
+        var edited = config.withBankNoise(0.7).withContainmentBerm(false)
+                .withAppearance(config.meanderStrength(), config.baseWidth(), config.maxWidth(), 0.6)
+                .withConnect(false, 80).withOutletBiomes(" #c:is_wet, minecraft:river, #c:is_wet ");
+        var reopened = new FileNetworkStore(dir, SEED, edited, MOD_SET);
+        assertEquals(original.fingerprint(), reopened.fingerprint());
+        org.junit.jupiter.api.Assertions.assertNotEquals(original.flowFingerprint(), reopened.flowFingerprint());
+        assertTrue(reopened.isStored(key));
+        assertSameNetwork(built, reopened.load(key));
+        assertDiscarded(new FileNetworkStore(dir, SEED, edited.withConnect(true, 80), MOD_SET), key, "跨板连接已启用");
+        assertDiscarded(new FileNetworkStore(dir, SEED, edited.withOutletBiomes("minecraft:river"), MOD_SET), key, "河口群系改变");
+        assertDiscarded(new FileNetworkStore(dir, SEED,
+                edited.withAppearance(config.meanderStrength() + 1, config.baseWidth(), config.maxWidth(), 0.6),
+                MOD_SET), key, "河网几何改变");
+    }
+
+    @Test
     void fingerprintMismatchFromSeedModSetOrSamplingStepDiscardsTheCache() throws IOException {
         StreamsConfig config = StreamsConfig.defaults();
         StreamsConfig otherSamplingStep = StreamsConfig.defaults(12, 1.0D, 1024, 4, 0);

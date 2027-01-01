@@ -47,12 +47,15 @@ public final class ModSetFingerprint {
         var previous = new ArrayList<String>();
         for (String entry : all) {
             String id = entry.substring(0, entry.indexOf('@'));
-            // 马道施工、净空判定与巨树精查读取的调整沿用 fix21 的水文标识。
+            // 下游施工、接坡与巨树精查读取的调整沿用 fix21 的水文标识。
             // 未列出的版本仍逐个参与指纹，不能把未知的世界生成变更一并放行。
             String generation = switch (entry) {
                 case "plaincraft_great_wall@0.7.159-api-standardization",
-                        "plaincraft_great_wall@0.7.160-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
-                case "plaincraft-chunky-autogen@0.7.53-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                        "plaincraft_great_wall@0.7.160-api-standardization",
+                        "plaincraft_great_wall@0.7.161-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
+                case "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.323" -> "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.322";
+                case "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.54-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
                 default -> entry;
             };
             if (!clients.contains(id) && !NON_TERRAIN.contains(id)) terrain.add(generation);
@@ -70,7 +73,8 @@ public final class ModSetFingerprint {
             case "plaincraft-autotune@0.1.36-local" -> "plaincraft-autotune@0.1.35-local";
             case "opticores@1.1.1+plaincraft.sodium0813" -> "opticores@1.1.1";
             case "plaincraft_pack_bootstrap@0.4.1-menu-v5" -> "plaincraft_pack_bootstrap@0.4.0-photon-profile-v4";
-            case "plaincraft-worldgen-config-menu@0.3.5-local" -> "plaincraft-worldgen-config-menu@0.3.4-local";
+            case "plaincraft-worldgen-config-menu@0.3.5-local",
+                    "plaincraft-worldgen-config-menu@0.3.6-local" -> "plaincraft-worldgen-config-menu@0.3.4-local";
             default -> entry;
         });
         legacy.add(of(previous));

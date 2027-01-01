@@ -28,6 +28,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.LongStream;
 
 public final class FileNetworkStore
 implements NetworkStore {
@@ -48,6 +49,7 @@ implements NetworkStore {
     private final Path f;
     private final StreamsConfig g;
     private final long h;
+    private final long flowFingerprint;
     private volatile boolean i;
     private final long[] legacyFingerprints;
     /**
@@ -69,13 +71,37 @@ implements NetworkStore {
     FileNetworkStore(Path path, long l, StreamsConfig streamsConfig, ModSetFingerprint.Keys keys) {
         this.f = path;
         this.g = streamsConfig;
-        this.h = FileNetworkStore.a(l, streamsConfig, keys.current());
-        this.legacyFingerprints = keys.legacy().stream()
-                .mapToLong(salt -> FileNetworkStore.a(l, streamsConfig, salt)).toArray();
+        var network = networkInputs(streamsConfig);
+        this.h = FileNetworkStore.a(l, network, keys.current());
+        this.flowFingerprint = FileNetworkStore.a(l, streamsConfig, keys.current());
+        // 旧文件按当时的完整参数校验。成功读完后由原有迁移路径写回河网标识。
+        this.legacyFingerprints = LongStream.concat(LongStream.of(flowFingerprint),
+                keys.legacy().stream().flatMapToLong(salt -> LongStream.of(
+                        FileNetworkStore.a(l, streamsConfig, salt), FileNetworkStore.a(l, network, salt))))
+                .filter(key -> key != h).distinct().toArray();
     }
 
     public long fingerprint() {
         return this.h;
+    }
+
+    long flowFingerprint() {
+        return flowFingerprint;
+    }
+
+    /** 板块只存河段和湖掩码。河深、岸线噪声与护堤在读回后由当前施工参数决定。 */
+    private static StreamsConfig networkInputs(StreamsConfig config) {
+        var defaults = StreamsConfig.defaults();
+        var network = config.withAppearance(config.meanderStrength(), config.baseWidth(), config.maxWidth(),
+                        defaults.streamDepth())
+                .withBankNoise(defaults.bankNoise())
+                .withContainmentBerm(defaults.containmentBerm());
+        if (!config.connectNearbyWater()) network = network.withConnect(false, defaults.connectRadius());
+        // 河口判定查询集合，配置项的顺序、首尾空格和重复项不参与判定。
+        if (config.outletBiomes() == null) return network;
+        var outlets = java.util.Arrays.stream(config.outletBiomes().split(","))
+                .map(String::trim).filter(entry -> !entry.isEmpty()).distinct().sorted().toList();
+        return network.withOutletBiomes(String.join(",", outlets));
     }
 
     @Override
@@ -311,8 +337,7 @@ implements NetworkStore {
         l2 = FileNetworkStore.a(l2, streamsConfig.growFromWater() ? 1L : 0L);
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.growDensity()));
         l2 = FileNetworkStore.a(l2, streamsConfig.confineToBanks() ? 1L : 0L);
-        // 下面这些也会改网络几何（河深/河岸坡度与噪声/沟内缩/湖参数/跨板连接），
-        // 漏掉任何一项都会让旧缓存被误判成仍然有效，故一律入指纹。
+        // 保留原字段顺序，兼容旧板块和按完整施工参数保存的流场。
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.streamDepth()));
         l2 = FileNetworkStore.a(l2, streamsConfig.stepDeltaY());
         l2 = FileNetworkStore.a(l2, Double.doubleToLongBits(streamsConfig.bankWidth()));

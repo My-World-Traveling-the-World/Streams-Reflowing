@@ -5,7 +5,7 @@
 
 **顺着溪流走过山谷，在任意地形中生成连续的流域水系、落差瀑布与高山湖泊。**
 
-![Version](https://img.shields.io/badge/Version-2.12.8--fix23-2ea44f?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.12.8--fix24-2ea44f?style=flat-square)
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-blue?style=flat-square)
 ![Fabric](https://img.shields.io/badge/Fabric-%3E%3D0.16.10-dbb98f?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)
