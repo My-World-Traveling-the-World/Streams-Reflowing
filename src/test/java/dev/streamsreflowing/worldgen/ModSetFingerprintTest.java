@@ -16,6 +16,11 @@ class ModSetFingerprintTest {
         var current = ModSetFingerprint.keysFor(List.of(road + "327", chunky + "60-chunky-runtime", "tectonic@1"), Set.of());
         var old = ModSetFingerprint.keysFor(List.of(road + "325", chunky + "58-chunky-runtime", "tectonic@1"), Set.of());
         assertEquals(old.current(), current.current());
+        var wall = "plaincraft_great_wall@0.7.";
+        assertEquals(ModSetFingerprint.keysFor(List.of(road + "327", chunky + "60-chunky-runtime",
+                        wall + "162-api-standardization"), Set.of()),
+                ModSetFingerprint.keysFor(List.of(road + "328", chunky + "61-chunky-runtime",
+                        wall + "163-api-standardization"), Set.of()));
         assertTrue(current.legacy().contains(ModSetFingerprint.of(List.of(road + "326", chunky + "59-chunky-runtime", "tectonic@1"))));
         assertTrue(!current.legacy().contains(ModSetFingerprint.of(List.of(road + "326", chunky + "59-chunky-runtime", "tectonic@2"))));
     }

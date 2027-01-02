@@ -143,9 +143,19 @@ final class StreamsRuntimeLoadPolicy {
 
     /** 选区预检发生在原生 Chunky 登记前，单独查询其河网预算。 */
     static int preflightThreads(int maximum) {
+        return chunkyThreads("streams-preflight", maximum);
+    }
+
+    /** 只给实际生成所需的河网采样分配工人，普通周边预取仍由独占状态暂停。 */
+    static int generationThreads(int maximum) {
+        int threads = chunkyThreads("streams-generation", maximum);
+        return threads > 0 ? startupLimit(threads) : 0;
+    }
+
+    private static int chunkyThreads(String consumer, int maximum) {
         for (RoadLoadSignals source : RoadLoadSignalsRegistry.sources()) {
             if (!"chunky-autogen".equals(source.ownerId())) continue;
-            int threads = source.recommendedThreadsFor("streams-preflight", maximum);
+            int threads = source.recommendedThreadsFor(consumer, maximum);
             return Math.clamp(threads, 0, maximum);
         }
         return 0;

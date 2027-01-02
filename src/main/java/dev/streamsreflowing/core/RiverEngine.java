@@ -1024,13 +1024,23 @@ public final class RiverEngine {
     }
 
     public boolean corridorNearChunk(int n, int n2, int n3) {
+        return corridorNearChunk(n, n2, n3, false);
+    }
+
+    /** 结构边沿的最后一格可能只占粗筛方块的一角。邻板未知时放行精查，避免为框外地形等整板。 */
+    public boolean mayTouchStructureCorridor(int x, int z, int margin) {
+        return corridorNearChunk(x, z, margin, true);
+    }
+
+    private boolean corridorNearChunk(int n, int n2, int n3, boolean coarseOnly) {
         double x = n + 8.0;
         double z = n2 + 8.0;
         double radius = this.n + n3;
         // 保留区块半对角线和调用方边距，但每个邻板都可提供覆盖证据。
         double padding = 11.32 + n3;
         for (var plate : this.i.platesWithin(x, z, radius)) {
-            if (networkFor(plate).corridorWithin(x, z, radius, padding)) return true;
+            RiverNetwork network = coarseOnly ? plates.peek(plate) : networkFor(plate);
+            if (network == null || network.corridorWithin(x, z, radius, padding)) return true;
         }
         return false;
     }

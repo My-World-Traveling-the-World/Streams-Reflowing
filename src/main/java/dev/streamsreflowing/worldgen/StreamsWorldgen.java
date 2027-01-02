@@ -460,7 +460,7 @@ public final class StreamsWorldgen {
         int minZ = box.minZ() - E, maxZ = box.maxZ() + E;
         for (int x = minX; x <= maxX; x += 16) {
             for (int z = minZ; z <= maxZ; z += 16) {
-                if (!engine.corridorNearChunk(x, z, E)) continue;
+                if (!engine.mayTouchStructureCorridor(x, z, E)) continue;
                 int lastX = Math.min(maxX, x + 15 + E);
                 int lastZ = Math.min(maxZ, z + 15 + E);
                 for (int i = Math.max(minX, x - E); i <= lastX + 3; i += 4) {

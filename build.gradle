@@ -7,7 +7,7 @@ group = project.maven_group
 base { archivesName = project.archives_base_name }
 
 jar {
-    manifest.attributes('PlainCraft-Build': 'fix29-sampling-20270101')
+    manifest.attributes('PlainCraft-Build': 'fix31-chunky-generation-20270102')
 }
 
 repositories {

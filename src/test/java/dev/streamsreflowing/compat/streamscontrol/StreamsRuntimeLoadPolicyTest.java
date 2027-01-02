@@ -12,6 +12,34 @@ class StreamsRuntimeLoadPolicyTest {
     private static final String OWNER = "streams-load-regression";
     @AfterEach void cleanup() { RoadLoadSignalsRegistry.unregister(OWNER); }
 
+    @Test void requiredGenerationSamplingScalesWhileExclusivePrefetchRemainsPaused() {
+        String heap = "plaincraft.autotune.heapPressure";
+        String previous = System.getProperty(heap);
+        RoadLoadSignalsRegistry.register(new Signal() {
+            @Override public String ownerId() { return "chunky-autogen"; }
+            @Override public int recommendedThreadsFor(String consumer, int maximum) {
+                return consumer.equals("streams-generation") ? maximum : -1;
+            }
+        });
+        try {
+            StreamsSamplerModeController.setChunkyExclusive(true);
+            int[] expected = {14, 10, 7, 1};
+            for (int pressure = 0; pressure < expected.length; pressure++) {
+                System.setProperty(heap, Integer.toString(pressure));
+                StreamsSamplerModeController.setGenerationThreads(StreamsRuntimeLoadPolicy.generationThreads(14));
+                assertEquals(expected[pressure], StreamsSamplerModeController.threadPoolThreadLimit());
+                assertEquals(0, StreamsPrewarmService.runtimePrefetchThreads());
+            }
+            RoadLoadSignalsRegistry.unregister("chunky-autogen");
+            assertEquals(0, StreamsRuntimeLoadPolicy.generationThreads(14));
+        } finally {
+            if (previous == null) System.clearProperty(heap); else System.setProperty(heap, previous);
+            StreamsSamplerModeController.setChunkyExclusive(false);
+            RoadLoadSignalsRegistry.unregister("chunky-autogen");
+        }
+        assertEquals(StreamsRuntimeLoadPolicy.samplerLimit(), StreamsSamplerModeController.threadPoolThreadLimit());
+    }
+
     @Test void preflightUsesDedicatedSamplerBudgetAndReleasesItAfterCancellation() {
         RoadLoadSignalsRegistry.register(new Signal() {
             @Override public String ownerId() { return "chunky-autogen"; }

@@ -18,6 +18,7 @@ public final class StreamsSamplerModeController {
             new AtomicInteger(GAMEPLAY_PLATE_CACHE_CAPACITY);
     private static final AtomicInteger CHUNKY_SUPPLY_THREADS = new AtomicInteger();
     private static final AtomicInteger PREFLIGHT_THREADS = new AtomicInteger();
+    private static final AtomicInteger GENERATION_THREADS = new AtomicInteger();
     private static final AtomicInteger RUNTIME_ADAPTIVE_THREADS = new AtomicInteger();
     private static final AtomicBoolean CHUNKY_EXCLUSIVE = new AtomicBoolean();
 
@@ -25,6 +26,8 @@ public final class StreamsSamplerModeController {
     }
 
     public static int desiredThreadLimit() {
+        int generation = GENERATION_THREADS.get();
+        if (generation > 0) return generation;
         if (CHUNKY_EXCLUSIVE.get()) return 0;
         if (isInitialGeneration()) return StreamsRuntimeLoadPolicy.startupLimit(
                 StreamsPrewarmConfig.current().startupSamplerThreads());
@@ -62,7 +65,8 @@ public final class StreamsSamplerModeController {
     public static void setChunkyExclusive(boolean active) {
         boolean previous = CHUNKY_EXCLUSIVE.getAndSet(active);
         if (previous == active) return;
-        requestSamplerResize(active ? 0 : desiredThreadLimit());
+        if (!active) GENERATION_THREADS.set(0);
+        requestSamplerResize(desiredThreadLimit());
         LOGGER.info("Streams Reflowing Chunky exclusive mode {}.", active ? "enabled" : "disabled");
     }
 
@@ -75,6 +79,13 @@ public final class StreamsSamplerModeController {
         int limit = desiredThreadLimit();
         requestSamplerResize(limit);
         LOGGER.info("Streams Chunky preflight sampler: active={}, workers={}", threads > 0, limit);
+    }
+
+    static void setGenerationThreads(int threads) {
+        if (GENERATION_THREADS.getAndSet(threads) == threads) return;
+        int limit = desiredThreadLimit();
+        requestSamplerResize(limit);
+        LOGGER.info("Streams Chunky generation sampler: active={}, workers={}", threads > 0, limit);
     }
 
     public static int desiredPlateCacheCapacity() {

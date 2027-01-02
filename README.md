@@ -1,12 +1,12 @@
 # ![云游四海 · 河流重流 · STREAMS REFLOWING](docs/plaincraft-cover.png)
 
-**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`2.12.8-fix30`
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`2.12.8-fix31`
 
 沿溪上行能找到高山湖，顺流而下会经过支流汇口与落差瀑布。重进世界时先校验存档中的河网，沿用可用板块，按需补齐缺失部分。
 
 [文档中心](docs/README.md)　·　[安装指南](docs/guide/installation.md)　·　[配置说明](docs/guide/configuration.md)　·　[模组联动](docs/integration/overview.md)　·　[API 参考](docs/api/README.md)　·　[更新日志](CHANGELOG.md)　·　[待办任务](TASKS.md)
 
-**沿线预热**　`fix30` 在 Chunky AutoGen `0.7.60` 预检时使用开局采样预算，按堆压力收缩，并暂停追加普通周边预取。取消后恢复游玩预算。兼容道路 `.326` 与 AutoGen `.59` 组合写出的河流板块，继续校验水文参数。[更新记录](CHANGELOG.md)
+**沿线预热**　配合 Chunky AutoGen `0.7.61`，手动任务和开局预生成在正式生成时也可并行补算结构周边的河网。采样并发随 AutoTune 堆压力收缩，任务结束后恢复游玩预算。结构避河先查现成河网，边缘粗筛缺板时精查实际占地。[更新记录](CHANGELOG.md)
 
 ## ✨ 特性与能力边界
 

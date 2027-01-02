@@ -58,10 +58,12 @@ public final class ModSetFingerprint {
                 case "plaincraft_great_wall@0.7.159-api-standardization",
                         "plaincraft_great_wall@0.7.160-api-standardization",
                         "plaincraft_great_wall@0.7.161-api-standardization",
-                        "plaincraft_great_wall@0.7.162-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
+                        "plaincraft_great_wall@0.7.162-api-standardization",
+                        "plaincraft_great_wall@0.7.163-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
                 case "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.323",
                         "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.324",
                         "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.327",
+                        "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.328",
                         ROAD_SNAPSHOT, ROAD_ASYNC -> ROAD_BASE;
                 case "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.54-chunky-runtime",
@@ -69,7 +71,8 @@ public final class ModSetFingerprint {
                         "plaincraft-chunky-autogen@0.7.56-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.57-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.58-chunky-runtime",
-                        "plaincraft-chunky-autogen@0.7.60-chunky-runtime", CHUNKY_ASYNC -> CHUNKY_BASE;
+                        "plaincraft-chunky-autogen@0.7.60-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.61-chunky-runtime", CHUNKY_ASYNC -> CHUNKY_BASE;
                 case "ac_nailong_1@0.2.8" -> "ac_nailong_1@0.2.7";
                 case "plaincraft_erdtree_sanctuary@0.7.25" -> "plaincraft_erdtree_sanctuary@0.7.24";
                 case "immortalers_delight@1.21.1-fabric-1.0.4" -> "immortalers_delight@1.21.1-fabric-1.0.3";
