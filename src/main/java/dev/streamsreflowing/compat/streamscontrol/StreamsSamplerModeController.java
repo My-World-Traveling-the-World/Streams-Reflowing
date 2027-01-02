@@ -17,6 +17,7 @@ public final class StreamsSamplerModeController {
     private static final AtomicInteger RUNTIME_PLATE_CACHE_CAPACITY =
             new AtomicInteger(GAMEPLAY_PLATE_CACHE_CAPACITY);
     private static final AtomicInteger CHUNKY_SUPPLY_THREADS = new AtomicInteger();
+    private static final AtomicInteger PREFLIGHT_THREADS = new AtomicInteger();
     private static final AtomicInteger RUNTIME_ADAPTIVE_THREADS = new AtomicInteger();
     private static final AtomicBoolean CHUNKY_EXCLUSIVE = new AtomicBoolean();
 
@@ -27,6 +28,8 @@ public final class StreamsSamplerModeController {
         if (CHUNKY_EXCLUSIVE.get()) return 0;
         if (isInitialGeneration()) return StreamsRuntimeLoadPolicy.startupLimit(
                 StreamsPrewarmConfig.current().startupSamplerThreads());
+        int preflight = PREFLIGHT_THREADS.get();
+        if (preflight > 0) return preflight;
         int limit = StreamsRuntimeLoadPolicy.samplerLimit();
         int adaptiveRuntime = RUNTIME_ADAPTIVE_THREADS.get();
         int runtimeThreads = adaptiveRuntime > 0 ? Math.min(limit, adaptiveRuntime) : limit;
@@ -65,6 +68,13 @@ public final class StreamsSamplerModeController {
 
     static boolean isChunkyExclusive() {
         return CHUNKY_EXCLUSIVE.get();
+    }
+
+    static void setPreflightThreads(int threads) {
+        if (PREFLIGHT_THREADS.getAndSet(threads) == threads) return;
+        int limit = desiredThreadLimit();
+        requestSamplerResize(limit);
+        LOGGER.info("Streams Chunky preflight sampler: active={}, workers={}", threads > 0, limit);
     }
 
     public static int desiredPlateCacheCapacity() {

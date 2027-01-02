@@ -266,6 +266,10 @@ public final class StreamsPrewarmService {
 
     public static void tick(MinecraftServer server) {
         StreamsPrewarmConfig config = StreamsPrewarmConfig.current();
+        int preflight = StreamsRuntimeLoadPolicy.preflightThreads(config.startupSamplerThreads());
+        StreamsSamplerModeController.setPreflightThreads(preflight);
+        // 让沿线需求独占采样预算，停止追加玩家周边的普通预取。
+        if (preflight > 0) return;
         if (!config.enabled() || !config.runtimeEnabled() || config.runtimeRadiusChunks() <= 0) return;
         // 0.1.73：Chunky 独占仍每 tick 检查（及时让路）；普通游玩下负载探测与
         // 容量刷新降频到每 20 tick（约 1 秒）一次，消除每 tick 的反射+synchronized 微卡。
@@ -339,6 +343,7 @@ public final class StreamsPrewarmService {
     }
 
     public static void stop(MinecraftServer server) {
+        StreamsSamplerModeController.setPreflightThreads(0);
         ServerLevel level = server.overworld();
         WorldState state = level == null ? null : STATES.computeIfAbsent(level, ignored -> new WorldState());
         if (state != null) {

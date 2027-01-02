@@ -141,6 +141,16 @@ final class StreamsRuntimeLoadPolicy {
         return RoadLoadSignalsRegistry.isBusy(LoadKind.PREGENERATION);
     }
 
+    /** 选区预检发生在原生 Chunky 登记前，单独查询其河网预算。 */
+    static int preflightThreads(int maximum) {
+        for (RoadLoadSignals source : RoadLoadSignalsRegistry.sources()) {
+            if (!"chunky-autogen".equals(source.ownerId())) continue;
+            int threads = source.recommendedThreadsFor("streams-preflight", maximum);
+            return Math.clamp(threads, 0, maximum);
+        }
+        return 0;
+    }
+
     /**
      * 各 provider 给 streams 的推荐线程数的<b>最小值</b>。
      *

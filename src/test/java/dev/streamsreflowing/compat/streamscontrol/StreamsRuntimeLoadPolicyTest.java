@@ -12,6 +12,28 @@ class StreamsRuntimeLoadPolicyTest {
     private static final String OWNER = "streams-load-regression";
     @AfterEach void cleanup() { RoadLoadSignalsRegistry.unregister(OWNER); }
 
+    @Test void preflightUsesDedicatedSamplerBudgetAndReleasesItAfterCancellation() {
+        RoadLoadSignalsRegistry.register(new Signal() {
+            @Override public String ownerId() { return "chunky-autogen"; }
+            @Override public int recommendedThreadsFor(String consumer, int maximum) {
+                return consumer.equals("streams-preflight") ? maximum : 1;
+            }
+        });
+        try {
+            int target = StreamsRuntimeLoadPolicy.preflightThreads(14);
+            assertEquals(14, target);
+            StreamsSamplerModeController.setPreflightThreads(target);
+            assertEquals(14, StreamsSamplerModeController.threadPoolThreadLimit());
+            StreamsSamplerModeController.setPreflightThreads(1);
+            assertEquals(1, StreamsSamplerModeController.threadPoolThreadLimit());
+        } finally {
+            RoadLoadSignalsRegistry.unregister("chunky-autogen");
+            StreamsSamplerModeController.setPreflightThreads(0);
+        }
+        assertEquals(0, StreamsRuntimeLoadPolicy.preflightThreads(14));
+        assertEquals(StreamsRuntimeLoadPolicy.samplerLimit(), StreamsSamplerModeController.threadPoolThreadLimit());
+    }
+
     @Test void zeroRecommendationPausesTheActualPrefetchPermit() {
         RoadLoadSignalsRegistry.register(new Signal() {
             @Override public int recommendedThreadsFor(String consumer, int maximum) {

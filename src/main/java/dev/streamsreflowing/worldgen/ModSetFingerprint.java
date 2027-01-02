@@ -17,6 +17,9 @@ public final class ModSetFingerprint {
     private static final Set<String> ITEM_RELEASES = Set.of("daily_totem@1.6.2+1.21.1", "nws200@1.0.0+1.21.1");
     private static final String ROAD_BASE = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.322";
     private static final String ROAD_SNAPSHOT = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.325";
+    private static final String ROAD_ASYNC = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.326";
+    private static final String CHUNKY_ASYNC = "plaincraft-chunky-autogen@0.7.59-chunky-runtime";
+    private static final String CHUNKY_BASE = "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
 
     record Keys(long current, List<Long> legacy) {}
     private static Keys loaded;
@@ -58,13 +61,15 @@ public final class ModSetFingerprint {
                         "plaincraft_great_wall@0.7.162-api-standardization" -> "plaincraft_great_wall@0.7.158-api-standardization";
                 case "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.323",
                         "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.324",
-                        ROAD_SNAPSHOT -> ROAD_BASE;
+                        "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.327",
+                        ROAD_SNAPSHOT, ROAD_ASYNC -> ROAD_BASE;
                 case "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.54-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.55-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.56-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.57-chunky-runtime",
-                        "plaincraft-chunky-autogen@0.7.58-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                        "plaincraft-chunky-autogen@0.7.58-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.60-chunky-runtime", CHUNKY_ASYNC -> CHUNKY_BASE;
                 case "ac_nailong_1@0.2.8" -> "ac_nailong_1@0.2.7";
                 case "plaincraft_erdtree_sanctuary@0.7.25" -> "plaincraft_erdtree_sanctuary@0.7.24";
                 case "immortalers_delight@1.21.1-fabric-1.0.4" -> "immortalers_delight@1.21.1-fabric-1.0.3";
@@ -83,10 +88,16 @@ public final class ModSetFingerprint {
         long fix21 = of(terrain);
         if (terrain.removeIf(ITEM_RELEASES::contains)) legacy.add(fix21);
         // 先换道路、后换河流的存档可能由 fix25 按 .325 原始版本写过部分板块。
-        if (all.contains(ROAD_SNAPSHOT) && terrain.contains(ROAD_BASE)) {
+        if (terrain.contains(ROAD_BASE)) {
             var interim = new ArrayList<>(terrain);
             interim.set(interim.indexOf(ROAD_BASE), ROAD_SNAPSHOT);
             legacy.add(of(interim));
+            // fix29 按 .326 和 .59 的原始组合写入过沿线板块，其他水文输入仍逐一匹配。
+            if (terrain.contains(CHUNKY_BASE)) {
+                interim.set(interim.indexOf(ROAD_SNAPSHOT), ROAD_ASYNC);
+                interim.set(interim.indexOf(CHUNKY_BASE), CHUNKY_ASYNC);
+                legacy.add(of(interim));
+            }
         }
         // fix20 连客户端包也纳入了指纹。还原上一批实际发布的客户端组合后再尝试历史迁移。
         previous.removeIf(ITEM_RELEASES::contains);

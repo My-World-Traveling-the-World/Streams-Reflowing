@@ -10,6 +10,16 @@ import org.junit.jupiter.api.Test;
 
 /** 旧版全量指纹与新版水文输入的边界。 */
 class ModSetFingerprintTest {
+    @Test void preflightUpdatesRecognizeBothExistingPlateFormats() {
+        String road = "roadweaver@2.3.1-1.21.1-plaincraft-direct-core.0.9.";
+        String chunky = "plaincraft-chunky-autogen@0.7.";
+        var current = ModSetFingerprint.keysFor(List.of(road + "327", chunky + "60-chunky-runtime", "tectonic@1"), Set.of());
+        var old = ModSetFingerprint.keysFor(List.of(road + "325", chunky + "58-chunky-runtime", "tectonic@1"), Set.of());
+        assertEquals(old.current(), current.current());
+        assertTrue(current.legacy().contains(ModSetFingerprint.of(List.of(road + "326", chunky + "59-chunky-runtime", "tectonic@1"))));
+        assertTrue(!current.legacy().contains(ModSetFingerprint.of(List.of(road + "326", chunky + "59-chunky-runtime", "tectonic@2"))));
+    }
+
     @Test
     void sameModSetIsOrderIndependent() {
         long a = ModSetFingerprint.of(List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix6",
