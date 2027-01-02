@@ -1,23 +1,12 @@
-<div align="center">
+# ![云游四海 · 河流重流 · STREAMS REFLOWING](docs/plaincraft-cover.png)
 
-# 🌊 云游四海 · 河流重流
-### Streams Reflowing
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`2.12.8-fix29`
 
-**顺着溪流走过山谷，在任意地形中生成连续的流域水系、落差瀑布与高山湖泊。**
+沿溪上行能找到高山湖，顺流而下会经过支流汇口与落差瀑布。重进世界时先校验存档中的河网，沿用可用板块，按需补齐缺失部分。
 
-![Version](https://img.shields.io/badge/Version-2.12.8--fix29-2ea44f?style=flat-square)
-![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-blue?style=flat-square)
-![Fabric](https://img.shields.io/badge/Fabric-%3E%3D0.16.10-dbb98f?style=flat-square)
-![Java](https://img.shields.io/badge/Java-21-orange?style=flat-square)
-![License](https://img.shields.io/badge/License-ARR-lightgrey?style=flat-square)
-![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/Streams-Reflowing?style=flat-square)
-![GitHub Issues](https://img.shields.io/github/issues/My-World-Traveling-the-World/Streams-Reflowing?style=flat-square)
+[文档中心](docs/README.md)　·　[安装指南](docs/guide/installation.md)　·　[配置说明](docs/guide/configuration.md)　·　[模组联动](docs/integration/overview.md)　·　[API 参考](docs/api/README.md)　·　[更新日志](CHANGELOG.md)　·　[待办任务](TASKS.md)
 
-[文档中心](docs/README.md) · [安装指南](docs/guide/installation.md) · [配置说明](docs/guide/configuration.md) · [模组联动](docs/integration/overview.md) · [API 参考](docs/api/README.md) · [更新日志](CHANGELOG.md) · [待办任务](TASKS.md)
-
-</div>
-
----
+**沿线预热**　`fix29` 复用二维噪声和校准后的地形输入。玩家移动后按新位置安排附近的河网计算，减少在已离开区域提前安排的工作。[更新记录](CHANGELOG.md)
 
 ## ✨ 特性与能力边界
 
@@ -52,7 +41,7 @@
 | **Minecraft** | `1.21.1` | 唯一目标游戏版本 |
 | **Fabric Loader** | `>= 0.16.10` | 本机已使用 `0.19.3` 验证 |
 | **Fabric API** | `*` | 必需（本机编译使用 `0.116.17+1.21.1`） |
-| **PlainCraft Worldgen API** | `roadweaver_api >= 1.2.0` | 必需，提供就绪广播、负载信号与远景预览契约；`河流 → 长城 → 道路` 共装时**只装一份**（含新版道路时需 `>= 1.3.0`） |
+| **PlainCraft Worldgen API** | `roadweaver_api >= 1.2.0` | 必需，提供就绪广播、负载信号与远景预览契约；`河流 → 长城 → 道路` 共装时**只装一份**（与当前道路或 Chunky AutoGen 合装时需 `>= 1.4.0`） |
 | **Java** | `21+` | 编译与运行最低版本 |
 | **Mod Menu** | 可选 | 提供模组列表配置入口（也可在「创建新世界」界面进入） |
 
@@ -91,12 +80,7 @@
 
 - 开发规范、构建要求与贡献边界请阅读 [贡献指南](CONTRIBUTING.md)。
 - 发现安全漏洞或严重崩溃问题请阅读 [安全政策](SECURITY.md)，或通过仓库 Issues 提交诊断信息。
+
 ---
 
-## 🧩 云游四海生态
-
-本项目属于 **[云游四海（PlainCraft）](https://github.com/My-World-Traveling-the-World)** Minecraft 1.21.1 Fabric 开源模组生态：
-
-- 🌏 **[云游四海组织主页](https://github.com/My-World-Traveling-the-World)** — 全生态 44 个公开模组/组件索引与世界生成架构总览
-- 🔌 **[PlainCraft-Worldgen-API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API)** — 公共世界生成与负载协同前置契约（`roadweaver_api`）
-- 🌊 **[Streams-Reflowing](https://github.com/My-World-Traveling-the-World/Streams-Reflowing)** → 🏯 **[PlainCraft-Great-Wall](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall)** → 🛤️ **[Roadweaver-Remastered](https://github.com/My-World-Traveling-the-World/Roadweaver-Remastered)** — 主世界严格串行生成核心三部曲
+[公开项目目录](https://github.com/My-World-Traveling-the-World/.github/blob/main/README.md)　·　[长城](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall)　·　[道路](https://github.com/My-World-Traveling-the-World/Roadweaver-Remastered)　·　[世界生成 API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API)
