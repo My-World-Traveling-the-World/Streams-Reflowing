@@ -1194,6 +1194,8 @@ public final class RiverEngine {
 
     public int cachedPlateCount() { return plates.cachedBaseCount(); }
 
+    public long estimatedPlateBytes() { return plates.estimatedHeapBytes(); }
+
     @FunctionalInterface
     public static interface BuildListener {
         public void onBuilt(PlateKey var1, int var2, int var3, double var4, int var6);

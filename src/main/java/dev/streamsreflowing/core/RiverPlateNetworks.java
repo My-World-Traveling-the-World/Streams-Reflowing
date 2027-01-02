@@ -1,5 +1,6 @@
 package dev.streamsreflowing.core;
 
+import com.google.common.collect.MapMaker;
 import dev.streamsreflowing.Constants;
 import dev.streamsreflowing.compat.streamscontrol.StreamsSamplerModeController;
 import dev.streamsreflowing.core.cache.NetworkStore;
@@ -7,10 +8,10 @@ import dev.streamsreflowing.core.cache.PlateRiverCache;
 import dev.streamsreflowing.core.plate.PlateKey;
 import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.river.RiverNetwork;
+import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -23,7 +24,8 @@ final class RiverPlateNetworks implements AutoCloseable {
     private final boolean connect;
     private final BiFunction<PlateKey, Request, RiverNetwork> buildBase;
     private final BiFunction<PlateKey, Function<PlateKey, RiverNetwork>, RiverNetwork> buildConnected;
-    private final Set<Memo> memos = ConcurrentHashMap.newKeySet();
+    // 线程退出时允许释放最后一次查询的河网。仍在运行的线程由 ThreadLocal 持有，关服时统一摘除。
+    private final Set<Memo> memos = Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
     private final ThreadLocal<Memo> local = ThreadLocal.withInitial(() -> {
         Memo memo = new Memo();
         memos.add(memo);
@@ -177,6 +179,7 @@ final class RiverPlateNetworks implements AutoCloseable {
     RiverNetwork peekBase(PlateKey key) { return closed?null:base.peek(key); }
     boolean isReady(PlateKey key) { return activeCache().isReady(key); }
     int cachedBaseCount() { return base.size(); }
+    long estimatedHeapBytes() { return base.estimatedHeapBytes() + connected.estimatedHeapBytes(); }
     boolean isClosed() { return closed; }
 
     private PlateRiverCache activeCache() { return connect ? connected : base; }

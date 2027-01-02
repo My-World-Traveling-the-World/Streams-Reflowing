@@ -3,16 +3,13 @@
  */
 package dev.streamsreflowing.flow;
 
-import dev.streamsreflowing.flow.RawFlowTileStore;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.LinkedHashMap;
 
 public final class RawFlowTiles {
     public static final int COLUMNS = 256;
     public static final short NO_SURFACE = Short.MIN_VALUE;
-    private static final int MAX_CACHED = 4096;
-    private static final ConcurrentHashMap<Long, Tile> CACHE = new ConcurrentHashMap();
-    private static final ConcurrentLinkedQueue<Long> ORDER = new ConcurrentLinkedQueue();
+    static final int MAX_CACHED = 4096;
+    private static final LinkedHashMap<Long, Tile> CACHE = new LinkedHashMap<>();
 
     private RawFlowTiles() {
     }
@@ -21,32 +18,27 @@ public final class RawFlowTiles {
         return (long)cx << 32 ^ (long)cz & 0xFFFFFFFFL;
     }
 
-    public static void put(int cx, int cz, Tile tile) {
-        Long old;
+    public static synchronized void put(int cx, int cz, Tile tile) {
         RawFlowTileStore.store(cx, cz, tile);
-        if (CACHE.put(RawFlowTiles.key(cx, cz), tile) == null) {
-            ORDER.offer(RawFlowTiles.key(cx, cz));
-        }
-        while (CACHE.size() > 4096 && (old = ORDER.poll()) != null) {
-            CACHE.remove(old);
-        }
+        remember(key(cx, cz), tile);
     }
 
-    public static Tile get(int cx, int cz) {
-        Tile t = CACHE.get(RawFlowTiles.key(cx, cz));
-        if (t != null) {
-            return t;
-        }
-        t = RawFlowTileStore.load(cx, cz);
-        if (t != null && CACHE.put(RawFlowTiles.key(cx, cz), t) == null) {
-            ORDER.offer(RawFlowTiles.key(cx, cz));
-        }
-        return t;
+    public static synchronized Tile get(int cx, int cz) {
+        long key = key(cx, cz);
+        Tile tile = CACHE.get(key);
+        if (tile != null) return tile;
+        tile = RawFlowTileStore.load(cx, cz);
+        if (tile != null) remember(key, tile);
+        return tile;
     }
 
-    public static void clear() {
+    private static void remember(long key, Tile tile) {
+        CACHE.put(key, tile);
+        if (CACHE.size() > MAX_CACHED) CACHE.pollFirstEntry();
+    }
+
+    public static synchronized void clear() {
         CACHE.clear();
-        ORDER.clear();
     }
 
     public record Tile(byte[] dirX, byte[] dirZ, short[] surfaceY) {

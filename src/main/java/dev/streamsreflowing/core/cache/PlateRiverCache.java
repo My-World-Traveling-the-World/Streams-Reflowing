@@ -27,6 +27,7 @@ public final class PlateRiverCache implements AutoCloseable {
     private final IntSupplier capacity;
     private PlateKey startupCenter;
     private volatile boolean closed;
+    private volatile long estimatedHeapBytes;
 
     private static final class Entry {
         final CompletableFuture<RiverNetwork> result = new CompletableFuture<>();
@@ -149,6 +150,7 @@ public final class PlateRiverCache implements AutoCloseable {
     private void publish(PlateKey key, Entry entry, RiverNetwork network) {
         entry.ready = network;
         completed.addLast(key);
+        long bytes = estimatedHeapBytes + network.estimatedHeapBytes();
         // 缓存预算只针对已发布的河网；驱逐在途项会让同一板块被重复计算。
         int limit = capacity.getAsInt();
         while (completed.size() > limit) {
@@ -159,10 +161,13 @@ public final class PlateRiverCache implements AutoCloseable {
                     && Math.abs((long) oldest.cz() - startupCenter.cz()) <= 1) {
                 completed.addLast(oldest);
             } else {
-                entries.remove(oldest);
+                bytes -= entries.remove(oldest).ready.estimatedHeapBytes();
             }
         }
+        estimatedHeapBytes = bytes;
     }
+
+    public long estimatedHeapBytes() { return estimatedHeapBytes; }
 
     public boolean contains(PlateKey key) {
         Entry entry = entries.get(key);
@@ -202,6 +207,7 @@ public final class PlateRiverCache implements AutoCloseable {
             for (Entry entry : entries.values()) if (entry.ready == null) unfinished.add(entry);
             entries.clear();
             completed.clear();
+            estimatedHeapBytes = 0;
         }
         unfinished.forEach(entry -> entry.result.cancel(false));
     }

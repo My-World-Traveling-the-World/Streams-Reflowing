@@ -17,13 +17,21 @@ public final class RiverNetwork {
     private final List<RiverSegment> b;
     private final NearestRiverIndex c;
     private final List<Lake> d;
+    private final long estimatedHeapBytes;
 
     public RiverNetwork(PlateKey plateKey, List<RiverSegment> list, NearestRiverIndex nearestRiverIndex, List<Lake> list2) {
         this.a = plateKey;
         this.b = list;
         this.c = nearestRiverIndex;
         this.d = list2;
+        // 按压缩对象指针估算河段和湖泊。索引及位表直接用数组长度，诊断时无需重扫。
+        long bytes = 256L + 84L * list.size();
+        if (nearestRiverIndex != null) bytes += 512L + nearestRiverIndex.arrayBytes();
+        for (Lake lake : list2) bytes += 68L + (long) Long.BYTES * lake.mask().length;
+        this.estimatedHeapBytes = bytes;
     }
+
+    public long estimatedHeapBytes() { return estimatedHeapBytes; }
 
     public PlateKey key() {
         return this.a;

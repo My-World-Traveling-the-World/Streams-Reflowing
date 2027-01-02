@@ -3,7 +3,10 @@ package dev.streamsreflowing.core.cache;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.streamsreflowing.core.plate.PlateKey;
+import dev.streamsreflowing.core.river.Lake;
+import dev.streamsreflowing.core.river.NearestRiverIndex;
 import dev.streamsreflowing.core.river.RiverNetwork;
+import dev.streamsreflowing.core.river.RiverSegment;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -27,6 +30,25 @@ class PlateRiverCacheTest {
     private static final PlateKey KEY = new PlateKey(-4, 7);
     private static final PlateKey OTHER = new PlateKey(1, -3);
     private static final RiverNetwork NETWORK = new RiverNetwork(KEY, List.of(), null, List.of());
+
+    @Test void byteEstimateTracksPublishedNetworksOnly() {
+        var segments = List.of(new RiverSegment(0, 0, 65, 3, 16, 16, 64, 3));
+        var lake = new Lake(64, 4, 4, 0, 0, 8, 8, new long[] {1});
+        var network = new RiverNetwork(OTHER, segments, new NearestRiverIndex(segments, 24, 16, 1.4), List.of(lake));
+        var cache = new PlateRiverCache(() -> 1);
+        try (cache) {
+            var queue = new ArrayDeque<Runnable>();
+            cache.request(KEY, queue::add, () -> NETWORK);
+            assertEquals(0, cache.estimatedHeapBytes());
+            assertTrue(cache.restoreIfIdle(OTHER, network));
+            assertFalse(cache.restoreIfIdle(OTHER, network));
+            assertTrue(network.estimatedHeapBytes() > NETWORK.estimatedHeapBytes());
+            assertEquals(network.estimatedHeapBytes(), cache.estimatedHeapBytes());
+            queue.remove().run();
+            assertEquals(NETWORK.estimatedHeapBytes(), cache.estimatedHeapBytes());
+        }
+        assertEquals(0, cache.estimatedHeapBytes());
+    }
 
     @Test void startupCenterRemainsPublishedAcrossEvictionAndTheRuntimeCapacityDrop() {
         var limit = new AtomicInteger(1024);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -21,6 +22,65 @@ class RawFlowTileStoreTest {
     @AfterEach
     void close() {
         RawFlowTileStore.close();
+        RawFlowTiles.clear();
+    }
+
+    @Test
+    void dirtyRegionEvictionPreservesDataAndCapsRetainedBytes() {
+        RawFlowTileStore.initStore(dir, 42L);
+        RawFlowTileStore.store(-32, -1, sampleTile());
+        long oneRegion = RawFlowTileStore.estimatedHeapBytes();
+        assertTrue(oneRegion > 1024);
+        RawFlowTileStore.store(-32, -1, sampleTile());
+        assertEquals(oneRegion, RawFlowTileStore.estimatedHeapBytes());
+        // 回放报告中的 57,344 块，给每个区块独立水流数组，验证持续写入时不会随里程增长。
+        long plateau = 0;
+        for (int region = 0; region < 56; region++) {
+            for (int i = 0; i < 1024; i++) {
+                RawFlowTileStore.store((region - 1) * 32 + i % 32, i / 32 - 32, sampleTile());
+            }
+            if (region + 1 == RawFlowTileStore.MAX_REGIONS) plateau = RawFlowTileStore.estimatedHeapBytes();
+            if (region + 1 > RawFlowTileStore.MAX_REGIONS) assertEquals(plateau, RawFlowTileStore.estimatedHeapBytes());
+        }
+        assertTrue(plateau > 16L << 20 && plateau < 18L << 20);
+        assertTrue(Files.isRegularFile(dir.resolve("t.-1.-1.srt")));
+        assertTile(sampleTile(), RawFlowTileStore.load(-32, -1));
+        assertEquals(plateau, RawFlowTileStore.estimatedHeapBytes());
+        RawFlowTileStore.close();
+        assertEquals(0, RawFlowTileStore.estimatedHeapBytes());
+    }
+
+    @Test
+    void failedEvictionKeepsTilesUntilAFlushSucceeds() throws IOException {
+        Path blocker = Files.createDirectory(dir.resolve("t.0.0.srt"));
+        Files.writeString(blocker.resolve("blocker"), "occupied");
+        RawFlowTileStore.initStore(dir, 42L);
+        for (int i = 0; i <= RawFlowTileStore.MAX_REGIONS; i++) {
+            RawFlowTileStore.store(i * 32, 0, sampleTile());
+        }
+        assertTile(sampleTile(), RawFlowTileStore.load(0, 0));
+        Files.move(blocker, dir.resolve("occupied"));
+        RawFlowTileStore.flush();
+        RawFlowTileStore.initStore(dir, 42L);
+        assertTile(sampleTile(), RawFlowTileStore.load(0, 0));
+    }
+
+    @Test
+    void readOnlyWorkloadAlsoBoundsTheHotTileCache() {
+        RawFlowTileStore.initStore(dir, 42L);
+        var original = sampleTile();
+        for (int i = 0; i <= RawFlowTiles.MAX_CACHED; i++) {
+            RawFlowTileStore.store(i % 32, i / 32, original);
+        }
+        RawFlowTileStore.close();
+        RawFlowTileStore.initStore(dir, 42L);
+        for (int i = 0; i <= RawFlowTiles.MAX_CACHED; i++) {
+            assertNotNull(RawFlowTiles.get(i % 32, i / 32));
+        }
+        var changed = sampleTile();
+        changed.dirX()[0] = 45;
+        RawFlowTileStore.store(0, 0, changed);
+        assertTile(changed, RawFlowTiles.get(0, 0));
     }
 
     @Test

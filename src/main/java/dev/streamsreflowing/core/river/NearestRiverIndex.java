@@ -55,6 +55,14 @@ public final class NearestRiverIndex {
     private static final ThreadLocal<long[]> C = ThreadLocal.withInitial(() -> new long[1]);
     private static final ThreadLocal<RiverCandidateCollector> D = ThreadLocal.withInitial(RiverCandidateCollector::new);
 
+    /** 常驻索引的数组载荷。河段对象由 RiverNetwork 单独计入。 */
+    long arrayBytes() {
+        long segmentArrays = (14L * Double.BYTES + Integer.BYTES + 2) * x.length;
+        long ids = narrowIds == null ? (long) Integer.BYTES * wideIds.length
+                : (long) Character.BYTES * narrowIds.length;
+        return segmentArrays + ids + (long) Integer.BYTES * ab.length;
+    }
+
     public NearestRiverIndex(List<RiverSegment> list, double d, int n, double d2) {
         int n2;
         RiverSegment riverSegment;

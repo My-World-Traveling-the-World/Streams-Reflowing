@@ -15,6 +15,31 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 在正式网格计算中切换缓存代际，旧结果和未完成标记均不得进入下个世界。 */
 class StreamFlowGridLifecycleTest {
+    @Test void invalidatedGridDoesNotLeaveAnOldEvictionTicket() {
+        var config = StreamsConfig.defaults();
+        var engine = new RiverEngine(41, config, (x, z) -> fail("应读取空河网"));
+        engine.setNetworkStore(new NetworkStore() {
+            @Override public RiverNetwork load(PlateKey key) {
+                return NetworkTracer.assemble(key, List.of(), List.of(), config);
+            }
+            @Override public void save(PlateKey key, RiverNetwork network) { fail("无需重存"); }
+        });
+        try {
+            StreamFlowGrid.getOrBuild(null, engine, null, null, false, 0, 0);
+            StreamFlowGrid.invalidateArea(0, 0, 16);
+            for (int i = 1; i < 4096; i++) {
+                StreamFlowGrid.getOrBuild(null, engine, null, null, false, i, 0);
+            }
+            StreamFlowGrid.getOrBuild(null, engine, null, null, false, 0, 0);
+            StreamFlowGrid.getOrBuild(null, engine, null, null, false, 4096, 0);
+            assertNotNull(StreamFlowGrid.peek(0, 0));
+            assertNull(StreamFlowGrid.peek(1, 0));
+        } finally {
+            engine.close();
+            StreamFlowGrid.clear();
+        }
+    }
+
     @Test void clearingWhileAFormalGridBuildIsRunningForbidsLatePublication() throws Exception {
         var config = StreamsConfig.defaults();
         var engine = new RiverEngine(41, config, (x, z) -> fail("应从磁盘读空河网"));

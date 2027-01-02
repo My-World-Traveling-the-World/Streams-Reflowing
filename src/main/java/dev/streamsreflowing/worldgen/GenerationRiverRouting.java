@@ -23,6 +23,12 @@ final class GenerationRiverRouting {
         return engine == null || engine.isClosed() ? null : engine;
     }
 
+    long estimatedPlateBytes() {
+        long bytes = 0;
+        for (RiverEngine engine : engines.values()) bytes += engine.estimatedPlateBytes();
+        return bytes;
+    }
+
     void detach(RandomState state, RiverEngine engine) {
         // 晚到的卸载只移除自己的索引项，不能撤销新注册的引擎。
         engines.remove(state, engine);

@@ -17,8 +17,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.LinkedHashMap;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -26,10 +25,15 @@ public final class RawFlowTileStore {
     private static final int MAGIC = 1397904433;
     private static final int VERSION = 1;
     private static final int REGION_CHUNKS = 32;
-    private static final int PER_REGION = 1024;
-    private static volatile Path storeDir;
-    private static volatile long fingerprint;
-    private static final Map<Long, Region> REGIONS;
+    private static final int PER_REGION = REGION_CHUNKS * REGION_CHUNKS;
+    // 与预生成半径无关。16 个全满区域约 17 MiB，磁盘失败的脏区域留到下一次 flush 重试。
+    static final int MAX_REGIONS = 16;
+    private static final long REGION_BYTES = 128L + (long) PER_REGION * Integer.BYTES;
+    private static final long TILE_BYTES = 72L + (long) RawFlowTiles.COLUMNS * (2 + Short.BYTES);
+    private static final LinkedHashMap<Long, Region> REGIONS = new LinkedHashMap<>(16, 0.75f, true);
+    private static Path storeDir;
+    private static long fingerprint;
+    private static volatile long estimatedHeapBytes;
 
     private RawFlowTileStore() {
     }
@@ -38,10 +42,11 @@ public final class RawFlowTileStore {
         storeDir = dir;
         fingerprint = fp;
         REGIONS.clear();
+        estimatedHeapBytes = 0;
     }
 
-    private static boolean enabled() {
-        return storeDir != null;
+    public static long estimatedHeapBytes() {
+        return estimatedHeapBytes;
     }
 
     private static long regionKey(int rx, int rz) {
@@ -49,28 +54,50 @@ public final class RawFlowTileStore {
     }
 
     private static int slot(int cx, int cz) {
-        return Math.floorMod(cz, 32) * 32 + Math.floorMod(cx, 32);
+        return Math.floorMod(cz, REGION_CHUNKS) * REGION_CHUNKS + Math.floorMod(cx, REGION_CHUNKS);
     }
 
-    public static RawFlowTiles.Tile load(int cx, int cz) {
-        if (!RawFlowTileStore.enabled()) {
-            return null;
-        }
-        int rx = Math.floorDiv(cx, 32);
-        int rz = Math.floorDiv(cz, 32);
-        Region region = REGIONS.computeIfAbsent(RawFlowTileStore.regionKey(rx, rz), k -> RawFlowTileStore.readRegion(rx, rz));
-        return region.tiles[RawFlowTileStore.slot(cx, cz)];
+    public static synchronized RawFlowTiles.Tile load(int cx, int cz) {
+        return storeDir == null ? null : regionFor(cx, cz).tiles[slot(cx, cz)];
     }
 
-    public static void store(int cx, int cz, RawFlowTiles.Tile tile) {
-        if (!RawFlowTileStore.enabled()) {
-            return;
+    public static synchronized void store(int cx, int cz, RawFlowTiles.Tile tile) {
+        if (storeDir == null) return;
+        Region region = regionFor(cx, cz);
+        int slot = slot(cx, cz);
+        if (region.tiles[slot] == null) {
+            region.count++;
+            estimatedHeapBytes += TILE_BYTES;
         }
-        int rx = Math.floorDiv(cx, 32);
-        int rz = Math.floorDiv(cz, 32);
-        Region region = REGIONS.computeIfAbsent(RawFlowTileStore.regionKey(rx, rz), k -> RawFlowTileStore.readRegion(rx, rz));
-        region.tiles[RawFlowTileStore.slot((int)cx, (int)cz)] = tile;
+        region.tiles[slot] = tile;
         region.dirty = true;
+    }
+
+    private static Region regionFor(int cx, int cz) {
+        int rx = Math.floorDiv(cx, REGION_CHUNKS);
+        int rz = Math.floorDiv(cz, REGION_CHUNKS);
+        long key = regionKey(rx, rz);
+        Region region = REGIONS.get(key);
+        if (region == null) {
+            trimTo(MAX_REGIONS - 1);
+            region = readRegion(rx, rz);
+            REGIONS.put(key, region);
+            estimatedHeapBytes += REGION_BYTES + region.count * TILE_BYTES;
+        }
+        return region;
+    }
+
+    private static void trimTo(int limit) {
+        var oldest = REGIONS.entrySet().iterator();
+        while (REGIONS.size() > limit && oldest.hasNext()) {
+            var entry = oldest.next();
+            Region region = entry.getValue();
+            if (region.retryOnFlush) continue;
+            if (region.dirty) writeRegion(entry.getKey(), region);
+            if (region.dirty) continue;
+            oldest.remove();
+            estimatedHeapBytes -= REGION_BYTES + region.count * TILE_BYTES;
+        }
     }
 
     private static Path fileFor(int rx, int rz) {
@@ -103,6 +130,7 @@ public final class RawFlowTileStore {
                 in.readFully(heightBytes);
                 heights.get(0, surfaceY);
                 region.tiles[i] = new RawFlowTiles.Tile(dirX, dirZ, surfaceY);
+                region.count++;
             }
             // GZIPInputStream 读到 EOF 才核对 CRC 和解压长度；额外正文也不能算完整区域。
             if (in.read() != -1) throw new IOException("Unexpected flow-tile data");
@@ -115,19 +143,16 @@ public final class RawFlowTileStore {
     }
 
     public static synchronized void flush() {
-        if (!RawFlowTileStore.enabled()) {
-            return;
+        for (var entry : REGIONS.entrySet()) {
+            Region region = entry.getValue();
+            if (region.dirty) writeRegion(entry.getKey(), region);
         }
-        for (Map.Entry<Long, Region> e : REGIONS.entrySet()) {
-            Region region = e.getValue();
-            if (!region.dirty) continue;
-            region.dirty = false;
-            long k = e.getKey();
-            RawFlowTileStore.writeRegion((int)(k >> 32), (int)k, region);
-        }
+        trimTo(MAX_REGIONS);
     }
 
-    private static void writeRegion(int rx, int rz, Region region) {
+    private static void writeRegion(long key, Region region) {
+        int rx = (int) (key >> 32);
+        int rz = (int) key;
         Path tmp = null;
         try {
             Files.createDirectories(storeDir);
@@ -164,10 +189,12 @@ public final class RawFlowTileStore {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             tmp = null;
+            region.dirty = false;
+            region.retryOnFlush = false;
             Constants.LOG.debug("Saved flow-tile region ({},{}): {} chunks with flow", rx, rz, count);
         }
         catch (IOException | RuntimeException e) {
-            region.dirty = true;
+            region.retryOnFlush = true;
             Constants.LOG.debug("Could not save flow-tile region ({},{}): {}", rx, rz, e.toString());
         } finally {
             if (tmp != null) {
@@ -191,16 +218,15 @@ public final class RawFlowTileStore {
     public static synchronized void close() {
         RawFlowTileStore.flush();
         REGIONS.clear();
+        estimatedHeapBytes = 0;
         storeDir = null;
     }
 
-    static {
-        REGIONS = new ConcurrentHashMap<Long, Region>();
-    }
-
     private static final class Region {
-        final RawFlowTiles.Tile[] tiles = new RawFlowTiles.Tile[1024];
-        volatile boolean dirty;
+        final RawFlowTiles.Tile[] tiles = new RawFlowTiles.Tile[PER_REGION];
+        int count;
+        boolean dirty;
+        boolean retryOnFlush;
 
         private Region() {
         }

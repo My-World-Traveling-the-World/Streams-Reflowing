@@ -403,6 +403,11 @@ public final class StreamsWorldgen {
         return WORLDGEN_ENGINES.find(state);
     }
 
+    /** 只统计已发布河网和水流区域缓存。诊断不认领板块，也不等待地形采样或磁盘。 */
+    public static long estimatedHeapBytes() {
+        return WORLDGEN_ENGINES.estimatedPlateBytes() + RawFlowTileStore.estimatedHeapBytes();
+    }
+
     public static boolean structureStartOnStream(RandomState state, StructureStart start, boolean survey) {
         var pieces = start.getPieces();
         // 原版地形适配会将起点外框沿三轴各扩展 12 格。单件结构也只按实际占地加统一留边。

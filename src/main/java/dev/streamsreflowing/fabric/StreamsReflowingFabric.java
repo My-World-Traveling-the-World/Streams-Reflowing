@@ -22,6 +22,7 @@ import dev.streamsreflowing.worldgen.StreamsWorldgen;
 import dev.streamsreflowing.worldgen.bank.BankFeature;
 import dev.streamsreflowing.worldgen.bank.BankStyle;
 import dev.streamsreflowing.worldgen.compat.RTFBridge;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
@@ -54,6 +55,8 @@ implements ModInitializer {
         StreamsConfigFabric.load();
         StreamsConfigFabric.startWatching();
         StreamsReflowing.init();
+        FabricLoader.getInstance().getObjectShare().put(Constants.MOD_ID + ":heap_bytes_v1",
+                (LongSupplier) StreamsWorldgen::estimatedHeapBytes);
         // 提供方先安装稳定契约，消费者无需猜测引擎内部方法或初始化次序。
         dev.streamsreflowing.api.RiverPlanApi.register(new dev.streamsreflowing.compat.StreamsPlanProvider());
         dev.streamsreflowing.compat.RiverPreviewProvider.register();

@@ -11,10 +11,10 @@ import dev.streamsreflowing.worldgen.RiverFlowFields;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -44,7 +44,7 @@ public final class StreamFlowGrid {
     private static final int MAX_CACHED = 4096;
     private static final byte[] EMPTY;
     private static final ConcurrentHashMap<Long, byte[]> CACHE;
-    private static final ConcurrentLinkedQueue<Long> ORDER;
+    private static final LinkedHashSet<Long> ORDER = new LinkedHashSet<>();
     private static final Set<Long> INCOMPLETE;
     private static final RawFlowTiles.Tile STILL_TILE;
     private static final Object CACHE_GATE = new Object();
@@ -124,7 +124,7 @@ public final class StreamFlowGrid {
         }
         FlowTrace.gridBuilds.incrementAndGet();
         byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, false, null, generation);
-        return StreamFlowGrid.cache(k, grid, cached == null, false, engine, generation);
+        return StreamFlowGrid.cache(k, grid, false, engine, generation);
     }
 
     public static byte[] buildProvisional(ServerLevel level, RiverEngine engine, RiverFlowField.BiomeClass classifier, RiverFlowField.OrientationField orient, boolean flowRivers, int cx, int cz) {
@@ -137,12 +137,11 @@ public final class StreamFlowGrid {
         FlowTrace.gridBuilds.incrementAndGet();
         boolean[] incomplete = new boolean[]{false};
         byte[] grid = StreamFlowGrid.build(engine, classifier, orient, flowRivers, cx, cz, true, incomplete, generation);
-        return StreamFlowGrid.cache(k, grid, true, incomplete[0], engine, generation);
+        return StreamFlowGrid.cache(k, grid, incomplete[0], engine, generation);
     }
 
-    private static byte[] cache(long k, byte[] grid, boolean newEntry, boolean incomplete,
+    private static byte[] cache(long k, byte[] grid, boolean incomplete,
                                 RiverEngine engine, long generation) {
-        Long old;
         boolean any = false;
         for (byte b : grid) {
             if (b == -1) continue;
@@ -155,8 +154,9 @@ public final class StreamFlowGrid {
             CACHE.put(k, any ? grid : EMPTY);
             if (incomplete) INCOMPLETE.add(k);
             else INCOMPLETE.remove(k);
-            if (newEntry) ORDER.add(k);
-            while (CACHE.size() > 4096 && (old = ORDER.poll()) != null) {
+            ORDER.add(k);
+            if (ORDER.size() > MAX_CACHED) {
+                long old = ORDER.removeFirst();
                 CACHE.remove(old);
                 INCOMPLETE.remove(old);
             }
@@ -652,6 +652,7 @@ public final class StreamFlowGrid {
                 for (int cz = c0z; cz <= c1z; ++cz) {
                     long key = StreamFlowGrid.key(cx, cz);
                     CACHE.remove(key);
+                    ORDER.remove(key);
                     INCOMPLETE.remove(key);
                 }
             }
@@ -675,7 +676,6 @@ public final class StreamFlowGrid {
         }
         EMPTY = new byte[0];
         CACHE = new ConcurrentHashMap();
-        ORDER = new ConcurrentLinkedQueue();
         INCOMPLETE = ConcurrentHashMap.newKeySet();
         STILL_TILE = StreamFlowGrid.makeStillTile();
     }
