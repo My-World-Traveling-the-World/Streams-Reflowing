@@ -50,7 +50,12 @@ final class StreamFormSampling {
             FieldForm fieldForm = FieldFormBuilder.build(serverLevel.registryAccess(), l, noiseBasedChunkGenerator.generatorSettings().value().useLegacyRandomSource(), randomState.router().finalDensity(), n, n2, n3);
             FormSampler formSampler = new FormSampler(terrainSampler, fieldForm, n, n2, n3, Math.max(1, noiseSettings.getCellWidth()), 0.0, noiseBasedChunkGenerator.getSeaLevel());
             RiverFlowField.BiomeClass biomeClass = RiverFlowFields.classifierFor(serverLevel);
-            if (!validate(terrainSampler, formSampler, randomState.router().finalDensity(), biomeClass, cache)) {
+            String inputs = fieldForm.calibrationFingerprint == null ? null : String.join("\n",
+                    fieldForm.calibrationFingerprint, Long.toString(ModSetFingerprint.current()),
+                    Long.toString(FileNetworkStore.HYDROLOGY_REVISION), Services.networkConfig().toString(),
+                    settings.value().defaultBlock().toString(), settings.value().defaultFluid().toString(),
+                    Boolean.toString(settings.value().isAquifersEnabled()));
+            if (!validate(terrainSampler, formSampler, randomState.router().finalDensity(), biomeClass, cache, inputs)) {
                 StreamFormSampling.a(terrainSampler, formSampler, biomeClass);
                 return terrainSampler;
             }
@@ -166,20 +171,24 @@ final class StreamFormSampling {
     }
 
     /** 含水层回退只重测候选，宿主故障和有效陆地不足无法靠候选开关修复。 */
-    private static boolean validate(TerrainSampler reference, TerrainSampler candidate,
-            DensityFunction density, RiverFlowField.BiomeClass biomes, GradeSamplerCache cache) {
-        FormSampler form = candidate instanceof FormSampler value ? value : null;
-        if (form != null) form.setAquiferHandBack(false);
+    private static boolean validate(TerrainSampler reference, FormSampler candidate,
+            DensityFunction density, RiverFlowField.BiomeClass biomes, GradeSamplerCache cache, String inputs) {
+        candidate.setAquiferHandBack(false);
         var calibration = new GradeSamplerCalibration(reference, biomes);
-        var verdict = calibration.judge(candidate);
+        var verdict = calibration.judgePrimary(candidate, cache, inputs);
+        if (verdict.reason() == GradeSamplerCalibration.Reason.REUSED_EXACT) {
+            Constants.LOG.info("[SR-GRADE-CALIBRATION] reuse=EXACT sampler=form aquifer=false land={} ocean={} rechecked={}",
+                    verdict.land(), verdict.ocean(), GradeSamplerCalibration.RECHECKS);
+            return true;
+        }
         reportVerdict(verdict, false);
-        if (!verdict.accepted() && verdict.canRetryAquifer() && form != null) {
+        if (verdict.canRetryAquifer()) {
             var first = verdict.reason();
-            form.setAquiferHandBack(true);
+            candidate.setAquiferHandBack(true);
             verdict = calibration.judgeRetry(candidate, verdict);
             reportVerdict(verdict, true);
             cache.remember(first, verdict.reason());
-            if (!verdict.accepted()) form.setAquiferHandBack(false);
+            if (!verdict.accepted()) candidate.setAquiferHandBack(false);
         }
         if (verdict.reason() == GradeSamplerCalibration.Reason.INACCURATE
                 && Boolean.getBoolean("streamsreflowing.prepdiag")) {

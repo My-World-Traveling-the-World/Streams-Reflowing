@@ -97,20 +97,42 @@ final class RiverStartupSession {
         if (workers <= 0) throw new IllegalArgumentException("河流预热工人数必须为正数");
         class Batch implements Runnable {
             private int next;
+            private int running;
+
+            private int claim() {
+                synchronized (RiverStartupSession.this) {
+                    while (!closed && !finished && next < count) {
+                        if (running < StreamsRuntimeLoadPolicy.startupLimit(workers)) {
+                            running++;
+                            return next++;
+                        }
+                        try {
+                            // Recheck increases even if the only running plate is a long flood fill.
+                            RiverStartupSession.this.wait(250);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new java.util.concurrent.CancellationException("河流预热等待已中断");
+                        }
+                    }
+                    return -1;
+                }
+            }
 
             @Override public void run() {
                 Throwable firstFailure = null;
                 while (true) {
-                    int slot;
-                    synchronized (RiverStartupSession.this) {
-                        if (closed || finished || next >= count) break;
-                        slot = next++;
-                    }
+                    int slot = claim();
+                    if (slot < 0) break;
                     try {
                         work.accept(slot);
                     } catch (RuntimeException | LinkageError failure) {
                         // 一块板失败仍要结算其余板块，最后由整轮结果门阻止发布。
                         if (firstFailure == null) firstFailure = failure;
+                    } finally {
+                        synchronized (RiverStartupSession.this) {
+                            running--;
+                            RiverStartupSession.this.notifyAll();
+                        }
                     }
                 }
                 if (firstFailure != null) throw new CompletionException(firstFailure);
@@ -171,6 +193,7 @@ final class RiverStartupSession {
             return;
         }
         closed = true;
+        notifyAll();
         // 先置关闭再撤销Future；同步触发的allOf回调不能再次释放本会话租约。
         for (var task : Set.copyOf(tasks)) task.cancel(false);
         tasks.clear();

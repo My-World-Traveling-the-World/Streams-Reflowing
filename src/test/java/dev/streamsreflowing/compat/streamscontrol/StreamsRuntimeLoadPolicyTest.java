@@ -41,6 +41,40 @@ class StreamsRuntimeLoadPolicyTest {
         assertEquals(1, StreamsPrewarmService.runtimePrefetchThreads());
     }
 
+    @Test void pressureCapsBothOwnersAndSamplingAndRetainsProgress() {
+        String heap = "plaincraft.autotune.heapPressure";
+        String frame = "plaincraft.autotune.framePressure";
+        String oldHeap = System.getProperty(heap);
+        String oldFrame = System.getProperty(frame);
+        RoadLoadSignalsRegistry.register(new Signal() {
+            @Override public int recommendedThreadsFor(String consumer, int maximum) { return 5; }
+        });
+        try {
+            System.clearProperty(heap);
+            System.setProperty(frame, "1");
+            assertTrue(StreamsPrewarmService.runtimePrefetchThreads() <= 2);
+            assertEquals(2, StreamsSamplerModeController.threadPoolThreadLimit());
+            assertEquals(16, StreamsRuntimeLoadPolicy.queueLimit(16));
+            System.setProperty(frame, "2");
+            assertEquals(1, StreamsPrewarmService.runtimePrefetchThreads());
+            assertEquals(1, StreamsSamplerModeController.threadPoolThreadLimit());
+            System.setProperty(frame, "3");
+            assertEquals(1, StreamsRuntimeLoadPolicy.queueLimit(16));
+            System.setProperty(frame, "1");
+            for (int pressure = 1; pressure <= 3; pressure++) {
+                System.setProperty(heap, Integer.toString(pressure));
+                assertEquals(1, StreamsPrewarmService.runtimePrefetchThreads());
+                assertEquals(1, StreamsSamplerModeController.threadPoolThreadLimit());
+                assertEquals(pressure == 1 ? 16 : 1, StreamsRuntimeLoadPolicy.queueLimit(16));
+            }
+            System.setProperty(heap, "0");
+            assertEquals(2, StreamsSamplerModeController.threadPoolThreadLimit());
+        } finally {
+            if (oldHeap == null) System.clearProperty(heap); else System.setProperty(heap, oldHeap);
+            if (oldFrame == null) System.clearProperty(frame); else System.setProperty(frame, oldFrame);
+        }
+    }
+
     private static class Signal implements RoadLoadSignals {
         @Override public String ownerId() { return OWNER; }
         @Override public LoadKind kind() { return LoadKind.PREGENERATION; }

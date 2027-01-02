@@ -13,13 +13,20 @@ public final class FieldForm {
     public final int minY;
     public final int maxY;
     public final int cellHeight;
+    /** 仅由完整、可重放的密度图生成。动态宿主回调没有可跨会话复用的标识。 */
+    public final String calibrationFingerprint;
 
     public FieldForm(Node node, List<NoiseState> list, int n, int n2, int n3) {
+        this(node, list, n, n2, n3, null);
+    }
+
+    FieldForm(Node node, List<NoiseState> list, int n, int n2, int n3, String calibrationFingerprint) {
         this.root = node;
         this.noises = list;
         this.minY = n;
         this.maxY = n2;
         this.cellHeight = n3;
+        this.calibrationFingerprint = calibrationFingerprint;
     }
 
     public static sealed interface Node

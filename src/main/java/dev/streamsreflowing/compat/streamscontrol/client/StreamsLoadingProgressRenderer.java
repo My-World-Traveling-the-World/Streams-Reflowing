@@ -45,15 +45,23 @@ public final class StreamsLoadingProgressRenderer {
         int screenHeight = minecraft.getWindow().getGuiScaledHeight();
         // 三模组各自拥有布局和测试，避免为显示进度添加运行期互相依赖。
         LoadingCardLayout layout = LoadingCardLayout.fit(screenWidth, screenHeight, 360, 6);
+        // drawManaged 先刷出原版百分比，再按原顺序合批。岸线、水面和动画的每个矩形都共用 GUI 缓冲。
+        graphics.pose().pushPose();
+        try {
+            graphics.pose().translate(layout.x(), layout.y(), 300);
+            graphics.pose().scale(layout.scale(), layout.scale(), 1F);
+            graphics.drawManaged(() -> drawCard(graphics, font, layout, snapshot));
+        } finally {
+            graphics.pose().popPose();
+        }
+    }
+
+    private static void drawCard(GuiGraphics graphics, Font font, LoadingCardLayout layout,
+                                 StreamsStartupProgress.Snapshot snapshot) {
         int width = layout.width();
         int innerWidth = width - PADDING * 2;
         int bandHeight = layout.bandHeight();
         int height = layout.height();
-        // 原版百分比使用独立文字批次，先刷出它，再以更高深度绘制不透明卡片。
-        graphics.flush();
-        graphics.pose().pushPose();
-        graphics.pose().translate(layout.x(), layout.y(), 300);
-        graphics.pose().scale(layout.scale(), layout.scale(), 1F);
         int left = 0;
         int top = 0;
         int right = left + width;
@@ -83,8 +91,6 @@ public final class StreamsLoadingProgressRenderer {
         drawStepper(graphics, x, y, innerWidth, snapshot);
 
         drawDetails(graphics, font, x, y + LINE + 4, innerWidth, snapshot);
-        graphics.flush();
-        graphics.pose().popPose();
     }
 
     // 弯曲河道按进度从左向右点亮，浪尖沿独立时钟移动。

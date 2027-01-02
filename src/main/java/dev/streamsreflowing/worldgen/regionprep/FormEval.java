@@ -14,7 +14,13 @@ import java.util.Set;
 public final class FormEval {
     private static final double g = 1.0181268882175227;
     private static final double h = 3.3554432E7;
-    private static final int[][] i = new int[][]{{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}, {1, 1, 0}, {0, -1, 1}, {-1, 1, 0}, {0, -1, -1}};
+    // 每个噪声顶点访问三个系数。按原梯度顺序连续存放，省去二级数组寻址和反复 int 转 double。
+    private static final double[] GRADIENTS = {
+            1, 1, 0,  -1, 1, 0,  1, -1, 0,  -1, -1, 0,
+            1, 0, 1,  -1, 0, 1,  1, 0, -1,  -1, 0, -1,
+            0, 1, 1,  0, -1, 1,  0, 1, -1,  0, -1, -1,
+            1, 1, 0,  0, -1, 1,  -1, 1, 0,  0, -1, -1
+    };
     private final FieldForm j;
     private final IdentityHashMap<FieldForm.Node, Integer> k = new IdentityHashMap();
     private final FieldForm.Node[] l;
@@ -32,6 +38,7 @@ public final class FormEval {
     private List<FieldForm.Interp> x;
     private final double[] y;
     private final int[] z;
+    private int columnOffset;
     private int A = 1;
     private boolean B;
     private boolean C;
@@ -49,6 +56,10 @@ public final class FormEval {
     private static final int CORNER_LAYER_BATCH = 8;
     private final FormCornerColumns cornerColumns = new FormCornerColumns();
     private final boolean reusableCorners;
+    private final boolean[] sharedNodes;
+    private boolean evaluatingCorners;
+    private int cornerX, cornerY, cornerZ;
+    private int pointStamp;
     private long cornerBuilds;
     private long cornerValueComputations;
 
@@ -76,12 +87,24 @@ public final class FormEval {
         for (int i = 0; i < n; ++i) {
             this.n[i] = this.a(i, byArray);
         }
-        this.y = new double[n];
-        this.z = new int[n];
         this.t = new double[n];
         this.u = new int[n];
         // 外部回调可能读取可变状态，不能跨列复用它的结果。
         this.reusableCorners = arrayList.stream().noneMatch(FieldForm.Extern.class::isInstance);
+        // 一次地表扫描在目标列和四条角点列间交替。二维噪声跨高度批次复用，三维值仍按点更新。
+        int cacheSize = reusableCorners ? n * 5 : n;
+        this.y = new double[cacheSize];
+        this.z = new int[cacheSize];
+        this.sharedNodes = new boolean[n];
+        if (reusableCorners) {
+            // 构建器会合并相同表达式。同一 XYZ 的多个父节点只需计算一次共享子树。
+            int[] references = new int[n];
+            for (int[] children : this.m) {
+                for (int child : children) {
+                    if (++references[child] > 1 && !this.n[child]) sharedNodes[child] = true;
+                }
+            }
+        }
     }
 
     long cornerBuilds() { return cornerBuilds; }
@@ -472,15 +495,30 @@ public final class FormEval {
         int n5 = Math.floorDiv(n, n2);
         int n6 = list.size();
         int[] nArray3 = this.F;
-        for (int i = firstCorner; i < endCorner; ++i) {
-            this.d();
-            for (int j = n3; j <= n4; ++j) {
-                int n7 = (n5 + j) * n2;
-                for (int k = 0; k < n6; ++k) {
-                    dArray[k * 4 + i][j] = this.a(nArray3[k], nArray[i], n7, nArray2[i]);
-                    this.cornerValueComputations++;
+        evaluatingCorners = reusableCorners;
+        try {
+            for (int i = firstCorner; i < endCorner; ++i) {
+                if (columnOffset == 0) this.d();
+                cornerX = nArray[i];
+                cornerZ = nArray2[i];
+                for (int j = n3; j <= n4; ++j) {
+                    cornerY = (n5 + j) * n2;
+                    // 二维节点用正代次，原始角点用负代次，回卷时仅清后者。
+                    if (pointStamp == Integer.MIN_VALUE) {
+                        for (int index = 0; index < z.length; index++) {
+                            if (z[index] < 0) z[index] = 0;
+                        }
+                        pointStamp = 0;
+                    }
+                    --pointStamp;
+                    for (int k = 0; k < n6; ++k) {
+                        dArray[k * 4 + i][j] = this.a(nArray3[k], cornerX, cornerY, cornerZ);
+                        this.cornerValueComputations++;
+                    }
                 }
             }
+        } finally {
+            evaluatingCorners = false;
         }
     }
 
@@ -564,19 +602,29 @@ public final class FormEval {
     /** 从上往下补各条角点列所缺的高度层，找到地表后停止向下求值。 */
     private void completeCornerLayers(List<FieldForm.Interp> markers, CornerKey key, int needed) {
         boolean completed = false;
+        // FlatCache 把 XZ 对齐至四格；非对齐单元沿用每批独立的二维求值顺序。
+        boolean fixedXZ = !key.pin() || (key.cellWidth() & 3) == 0;
         // 上一高度层已安装插值替换值。计算原始角点前切换代次，嵌套 Interp 才会重算子树。
         for (int corner = 0; corner < 4; corner++) {
             if (needed >= this.cornerColumns.lowest[corner]) continue;
             if (!completed) this.b();
             int from = Math.max(0, needed - CORNER_LAYER_BATCH + 1);
-            this.a(markers, this.w, this.cornerColumns.xs, this.cornerColumns.zs,
-                    key.minY(), key.cellHeight(), from, this.cornerColumns.lowest[corner] - 1,
-                    corner, corner + 1);
+            if (fixedXZ) columnOffset = (corner + 1) * l.length;
+            try {
+                this.a(markers, this.w, this.cornerColumns.xs, this.cornerColumns.zs,
+                        key.minY(), key.cellHeight(), from, this.cornerColumns.lowest[corner] - 1,
+                        corner, corner + 1);
+            } finally {
+                columnOffset = 0;
+            }
             this.cornerColumns.lowest[corner] = from;
             completed = true;
         }
-        // 角点各有独立 XZ，接下来恢复目标列的二维节点缓存。
-        if (completed) this.d();
+        // 目标列自身可能经 FlatCache 改写 XZ，保留其原有的逐批失效顺序。
+        if (completed) {
+            if (fixedXZ) Arrays.fill(z, 0, l.length, 0);
+            else this.d();
+        }
     }
 
     private boolean a(int n, byte[] byArray) {
@@ -617,12 +665,19 @@ public final class FormEval {
     private double a(int n, int n2, int n3, int n4) {
         double d;
         if (this.B && this.n[n]) {
-            if (this.z[n] == this.A) {
-                double d2 = this.y[n];
+            int slot = columnOffset + n;
+            if (this.z[slot] == this.A) {
+                double d2 = this.y[slot];
                 return this.f ? (double)((float)d2) : d2;
             }
-            this.y[n] = d = this.b(n, n2, n3, n4);
-            this.z[n] = this.A;
+            this.y[slot] = d = this.b(n, n2, n3, n4);
+            this.z[slot] = this.A;
+        } else if (evaluatingCorners && sharedNodes[n] && n2 == cornerX && n3 == cornerY && n4 == cornerZ) {
+            // FlatCache 可转到另一坐标。仅在原始角点内复用，逐层插值替换及跟踪求值独立执行。
+            if (this.z[n] == pointStamp) return this.y[n];
+            d = this.b(n, n2, n3, n4);
+            this.y[n] = this.f ? (double) (float) d : d;
+            this.z[n] = pointStamp;
         } else {
             d = this.b(n, n2, n3, n4);
         }
@@ -985,6 +1040,8 @@ public final class FormEval {
     }
 
     static double a(double d, boolean bl) {
+        // 此范围内 d / h + 0.5 严格位于 (0.25, 0.75)，整数周期一定为零。
+        if (!bl && Math.abs(d) < h / 4) return d;
         return FormEval.b(d - (bl ? Math.floor(FormEval.b(FormEval.b(d / 3.3554432E7, bl) + 0.5, bl)) : (double)FormEval.d(d / 3.3554432E7 + 0.5)) * 3.3554432E7, bl);
     }
 
@@ -1029,8 +1086,11 @@ public final class FormEval {
     }
 
     private static double a(int n, double d, double d2, double d3, boolean bl) {
-        int[] nArray = i[n & 0xF];
-        return FormEval.b(FormEval.b(FormEval.b((double)nArray[0] * d, bl) + FormEval.b((double)nArray[1] * d2, bl), bl) + FormEval.b((double)nArray[2] * d3, bl), bl);
+        int offset = (n & 0xF) * 3;
+        double x = GRADIENTS[offset] * d;
+        double y = GRADIENTS[offset + 1] * d2;
+        double z = GRADIENTS[offset + 2] * d3;
+        return bl ? (float) x + (float) y + (float) z : x + y + z;
     }
 
     private static double c(double d, boolean bl) {

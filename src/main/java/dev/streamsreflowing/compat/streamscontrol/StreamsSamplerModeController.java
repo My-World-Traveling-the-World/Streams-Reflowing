@@ -25,12 +25,12 @@ public final class StreamsSamplerModeController {
 
     public static int desiredThreadLimit() {
         if (CHUNKY_EXCLUSIVE.get()) return 0;
-        StreamsPrewarmConfig config = StreamsPrewarmConfig.current();
+        if (isInitialGeneration()) return StreamsRuntimeLoadPolicy.startupLimit(
+                StreamsPrewarmConfig.current().startupSamplerThreads());
+        int limit = StreamsRuntimeLoadPolicy.samplerLimit();
         int adaptiveRuntime = RUNTIME_ADAPTIVE_THREADS.get();
-        int runtimeThreads = adaptiveRuntime > 0 ? adaptiveRuntime : config.runtimeSamplerThreads();
-        return INITIAL_GENERATION_DEPTH.get() > 0
-                ? config.startupSamplerThreads()
-                : resolveRuntimeThreadLimit(runtimeThreads, CHUNKY_SUPPLY_THREADS.get());
+        int runtimeThreads = adaptiveRuntime > 0 ? Math.min(limit, adaptiveRuntime) : limit;
+        return resolveRuntimeThreadLimit(runtimeThreads, CHUNKY_SUPPLY_THREADS.get());
     }
 
     /**
@@ -47,7 +47,7 @@ public final class StreamsSamplerModeController {
         return supplyThreads <= 0 ? adaptive : Math.min(adaptive, Math.max(1, supplyThreads));
     }
 
-    static boolean isInitialGeneration() {
+    public static boolean isInitialGeneration() {
         return INITIAL_GENERATION_DEPTH.get() > 0;
     }
 

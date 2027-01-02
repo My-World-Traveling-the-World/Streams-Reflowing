@@ -227,7 +227,8 @@ public final class RiverEngine {
                 marker, plateKey, request.source, request.source.kind(), request.target, request.caller);
         v.incrementAndGet();
         PlateDomain plateDomain = new PlateDomain(this.i, plateKey);
-        LowResGrid.enterBuildFocus((plateDomain.minX + plateDomain.maxX) / 2, (plateDomain.minZ + plateDomain.maxZ) / 2);
+        LowResGrid.enterBuildFocus((plateDomain.minX + plateDomain.maxX) / 2,
+                (plateDomain.minZ + plateDomain.maxZ) / 2, request.source);
         try {
             RiverNetwork riverNetwork = this.c(plateKey);
             return riverNetwork;
@@ -1125,6 +1126,10 @@ public final class RiverEngine {
 
     public boolean isPlateCached(PlateKey plateKey) {
         return plates.contains(plateKey);
+    }
+
+    public CompletableFuture<Void> completionIfClaimed(PlateKey key) {
+        return plates.completionIfClaimed(key);
     }
 
     public boolean isPlateReady(PlateKey plateKey) {

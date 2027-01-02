@@ -61,7 +61,15 @@ public final class ModSetFingerprint {
                         ROAD_SNAPSHOT -> ROAD_BASE;
                 case "plaincraft-chunky-autogen@0.7.53-chunky-runtime",
                         "plaincraft-chunky-autogen@0.7.54-chunky-runtime",
-                        "plaincraft-chunky-autogen@0.7.55-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                        "plaincraft-chunky-autogen@0.7.55-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.56-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.57-chunky-runtime",
+                        "plaincraft-chunky-autogen@0.7.58-chunky-runtime" -> "plaincraft-chunky-autogen@0.7.52-chunky-runtime";
+                case "ac_nailong_1@0.2.8" -> "ac_nailong_1@0.2.7";
+                case "plaincraft_erdtree_sanctuary@0.7.25" -> "plaincraft_erdtree_sanctuary@0.7.24";
+                case "immortalers_delight@1.21.1-fabric-1.0.4" -> "immortalers_delight@1.21.1-fabric-1.0.3";
+                case "plaincraft_trek_structure_optimizer@0.1.3-local" -> "plaincraft_trek_structure_optimizer@0.1.2-local";
+                case "scalablelux@0.3.0-alpha.0.7+1.21.1.plaincraft.queues.1" -> "scalablelux@0.3.0-alpha.0.7+1.21.1";
                 case "plaincraft_adorable_hamster_food_stack_fix@0.1.2-local" -> "plaincraft_adorable_hamster_food_stack_fix@0.1.1-local";
                 default -> entry;
             };

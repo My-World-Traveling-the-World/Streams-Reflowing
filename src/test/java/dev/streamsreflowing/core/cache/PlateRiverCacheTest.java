@@ -74,6 +74,7 @@ class PlateRiverCacheTest {
         try (var cache = new PlateRiverCache(() -> 4)) {
             var first = cache.request(KEY, queue::add, PlateRiverCacheTest::unexpectedBuild);
             var second = cache.request(KEY, queue::add, PlateRiverCacheTest::unexpectedBuild);
+            assertNull(cache.completionIfClaimed(KEY), "等待执行的请求尚可由预热认领");
             assertFalse(first.isDone());
             assertEquals(1, queue.size());
             assertSame(NETWORK, cache.get(KEY, () -> NETWORK, PlateRiverCacheTest::unexpectedBuild));
@@ -144,10 +145,15 @@ class PlateRiverCacheTest {
             }, PlateRiverCacheTest::unexpectedBuild));
             try {
                 waitFor(entered);
+                var runtime = cache.completionIfClaimed(KEY);
+                assertNotNull(runtime);
+                assertTrue(cache.completionIfClaimed(KEY).cancel(false));
+                assertFalse(runtime.isDone());
                 var waiter = cache.request(KEY, unexpectedQueue(), PlateRiverCacheTest::unexpectedBuild);
                 assertFalse(waiter.isDone());
                 failFirst.countDown();
                 waiter.get(5, TimeUnit.SECONDS);
+                runtime.get(5, TimeUnit.SECONDS);
                 assertSame(NETWORK, owner.get(5, TimeUnit.SECONDS));
                 assertEquals(2, attempts.get());
                 assertTrue(cache.isReady(KEY));

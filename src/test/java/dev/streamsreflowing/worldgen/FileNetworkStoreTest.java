@@ -94,6 +94,36 @@ class FileNetworkStoreTest {
     }
 
     @Test
+    void equivalentSamplerStructureAndSchedulingReleasesReadTheSamePlate() {
+        var previous = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix28",
+                "plaincraft-chunky-autogen@0.7.57-chunky-runtime", "plaincraft_erdtree_sanctuary@0.7.24",
+                "ac_nailong_1@0.2.7", "immortalers_delight@1.21.1-fabric-1.0.3",
+                "plaincraft_trek_structure_optimizer@0.1.2-local", "scalablelux@0.3.0-alpha.0.7+1.21.1");
+        var upgraded = List.of("minecraft@1.21.1", "streamsreflowing@2.12.8-fix29",
+                "plaincraft-chunky-autogen@0.7.58-chunky-runtime", "plaincraft_erdtree_sanctuary@0.7.25",
+                "ac_nailong_1@0.2.8", "immortalers_delight@1.21.1-fabric-1.0.4",
+                "plaincraft_trek_structure_optimizer@0.1.3-local",
+                "scalablelux@0.3.0-alpha.0.7+1.21.1.plaincraft.queues.1");
+        var config = StreamsConfig.defaults();
+        var key = new PlateKey(-3, 4);
+        var network = sampleNetwork(key, config);
+        var old = new FileNetworkStore(dir, SEED, config, ModSetFingerprint.keysFor(previous, Set.of()));
+        old.save(key, network);
+        var current = new FileNetworkStore(dir, SEED, config, ModSetFingerprint.keysFor(upgraded, Set.of()));
+        assertEquals(old.fingerprint(), current.fingerprint());
+        assertSameNetwork(network, current.load(key));
+        var otherQueuePatch = new ArrayList<>(upgraded);
+        otherQueuePatch.set(otherQueuePatch.size() - 1, "scalablelux@0.3.0-alpha.0.7+1.21.1.plaincraft.queues.2");
+        assertNull(new FileNetworkStore(dir, SEED, config, ModSetFingerprint.keysFor(otherQueuePatch, Set.of())).load(key));
+        for (int i = 2; i < upgraded.size(); i++) {
+            var unknown = new ArrayList<>(upgraded);
+            unknown.set(i, upgraded.get(i).split("@")[0] + "@future");
+            var changed = new FileNetworkStore(dir, SEED, config, ModSetFingerprint.keysFor(unknown, Set.of()));
+            assertNull(changed.load(key));
+        }
+    }
+
+    @Test
     void roadSnapshotSchedulingSharesExistingRiverPlansAcrossBothUpgradeOrders() {
         var config = StreamsConfig.defaults();
         var key = new PlateKey(1, -3);

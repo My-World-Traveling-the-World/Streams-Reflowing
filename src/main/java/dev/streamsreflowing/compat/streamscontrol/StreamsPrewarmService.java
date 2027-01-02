@@ -57,14 +57,7 @@ public final class StreamsPrewarmService {
      * 0/1200/2400... 完全错开，消除同帧双重扫描。</p>
      */
     private static final long SCAN_PHASE_OFFSET = 600L;
-    /**
-     * 0.1.73：负载探测与运行时容量刷新的降频周期（tick）。
-     *
-     * <p>原来 {@code recommendedThreads()} / {@code refreshRuntimeCapacity()} /
-     * {@code isTravelPaused()} 每 tick 执行（约 20Hz 的反射 Method.invoke +
-     * synchronized），且不受 60 秒扫描节流约束。降到每 20 tick（约 1 秒）一次，
-     * 消除每 tick 的持续微卡；Chunky 独占仍保持每 tick 检查以保证及时让路。</p>
-     */
+    /** 每秒刷新一次容量。与扫描同刻时共用一次负载建议，独占模式仍逐刻检查。 */
     private static final long CAPACITY_REFRESH_TICKS = 20L;
     /**
      * Runtime 预暖的单次扫描最多入队 plate 数与软队列深度上限。历史事故:
@@ -276,40 +269,42 @@ public final class StreamsPrewarmService {
         if (!config.enabled() || !config.runtimeEnabled() || config.runtimeRadiusChunks() <= 0) return;
         // 0.1.73：Chunky 独占仍每 tick 检查（及时让路）；普通游玩下负载探测与
         // 容量刷新降频到每 20 tick（约 1 秒）一次，消除每 tick 的反射+synchronized 微卡。
-        boolean chunkyExclusive = StreamsSamplerModeController.isChunkyExclusive();
         long tick = SERVER_TICKS.incrementAndGet();
-        boolean refreshTick = chunkyExclusive || (tick % CAPACITY_REFRESH_TICKS == 0L);
-        if (refreshTick) {
-            if (chunkyExclusive || StreamsRuntimeLoadPolicy.recommendedThreads() <= 0) return;
-            refreshRuntimeCapacity();
-            if (StreamsRuntimeLoadPolicy.isTravelPaused()) return;
-        } else if (chunkyExclusive) {
-            return;
-        }
+        if (StreamsSamplerModeController.isChunkyExclusive()) return;
+        boolean refreshTick = tick % CAPACITY_REFRESH_TICKS == 0L;
         // 0.1.73：相位偏移 600 tick，把 60 秒扫描错开到 RoadWeaver 的半周期，
         // 避免两者同帧双重扫描（见 SCAN_PHASE_OFFSET 注释）。
-        if ((tick + SCAN_PHASE_OFFSET) % config.runtimeScanIntervalTicks() != 0L) return;
+        boolean scanDue = (tick + SCAN_PHASE_OFFSET) % config.runtimeScanIntervalTicks() == 0L;
+        if (!scanDue && !refreshTick) return;
+        int recommended = runtimePrefetchThreads();
+        if (recommended <= 0) return;
+        if (refreshTick) refreshRuntimeCapacity(recommended);
         ServerLevel level = server.overworld();
         if (!isOverworld(level)) return;
         try {
-            EngineContext context = context(level);
-            if (context == null) return;
             WorldState state = STATES.computeIfAbsent(level, ignored -> new WorldState());
+            // 队列未清空时每秒检查中心变动，传送后无需等到下一次整轮扫描。
+            if (!scanDue && state.runtimeWork.pendingCount() == 0) return;
             List<RuntimeScan> scans = new ArrayList<>(level.players().size());
-            boolean unfinished = false;
+            boolean changed = state.playerCenters.keySet().removeIf(uuid -> !isOnline(level, uuid));
+            boolean unfinished = changed;
             for (ServerPlayer player : level.players()) {
                 var pos = player.chunkPosition();
                 RuntimeScan previous = state.playerCenters.get(player.getUUID());
                 RuntimeScan scan = RuntimeScan.at(previous,
                         pos.x, pos.z, config.runtimeRadiusChunks(), config.runtimeStrideChunks());
-                if (scan != previous) state.playerCenters.put(player.getUUID(), scan);
+                if (scan != previous) {
+                    state.playerCenters.put(player.getUUID(), scan);
+                    changed = true;
+                }
                 scans.add(scan);
                 if (!scan.complete) unfinished = true;
             }
-            state.playerCenters.keySet().removeIf(uuid -> !isOnline(level, uuid));
+            if (!scanDue && !changed) return;
             if (!unfinished && state.runtimeWork.retryCount() == 0) return;
 
-            int scheduled = 0;
+            EngineContext context = context(level);
+            if (context == null) return;
             Set<PlateKey> activeCoverage = new HashSet<>();
             // 多玩家按「已扫描中心」去重，避免重复枚举并排序板块。
             Map<Long, List<PlateRef>> platesByCenter = new HashMap<>();
@@ -322,12 +317,17 @@ public final class StreamsPrewarmService {
                     platesByCenter.put(center, plates);
                     for (PlateRef plate : plates) activeCoverage.add(plate.key());
                 }
+            }
+            StreamsSamplerModeController.ensureRuntimePlateCacheCapacity(activeCoverage.size());
+            // 先合并所有玩家的范围，再腾出过期排队项占用的名额，当前轮即可提交新中心。
+            state.runtimeWork.retainCoverage(activeCoverage);
+            int scheduled = 0;
+            for (RuntimeScan scan : scans) {
+                List<PlateRef> plates = platesByCenter.get(chunkKey(scan.chunkX, scan.chunkZ));
                 scheduled += scan.schedule(plates, state.runtimeWork, key -> isReady(context, key),
                         () -> RUNTIME_EXECUTOR.getQueue().size() + RUNTIME_EXECUTOR.getActiveCount(),
                         key -> scheduleRuntime(state, context, key));
             }
-            StreamsSamplerModeController.ensureRuntimePlateCacheCapacity(activeCoverage.size());
-            state.runtimeWork.retainCoverage(activeCoverage);
             if (scheduled > 0) {
                 LOGGER.info("Streams runtime prewarm queued {} plate(s); queue={}, active={}, radius={} chunks.",
                         scheduled, RUNTIME_EXECUTOR.getQueue().size(),
@@ -405,6 +405,9 @@ public final class StreamsPrewarmService {
                 return !state.closed && !Thread.currentThread().isInterrupted();
             }
             @Override public boolean ready(PlateKey key) { return isReady(context, key); }
+            @Override public CompletableFuture<Void> completionIfClaimed(PlateKey key) {
+                return context.engine().completionIfClaimed(key);
+            }
             @Override public void build(PlateKey key) { context.engine().preparePlate(key, PlateSource.RUNTIME); }
             @Override public void retry(PlateKey key, RuntimePrewarmQueue.Reason reason,
                                         int attempt, long delayNanos, Throwable failure) {
@@ -415,10 +418,7 @@ public final class StreamsPrewarmService {
         });
     }
 
-    private static void refreshRuntimeCapacity() {
-        int recommended = StreamsRuntimeLoadPolicy.recommendedThreads();
-        if (recommended <= 0) return;
-        int target = Math.max(1, recommended);
+    private static void refreshRuntimeCapacity(int target) {
         // 0.1.69：加迟滞，消除 5⇄3 每秒振荡。
         //
         // 真机取证（2026-09-18）：日志里 `Streams Reflowing runtime adaptive capacity
@@ -621,13 +621,14 @@ public final class StreamsPrewarmService {
             int scheduled = 0;
             // 扫描范围可能大于内存缓存。已走过的板只补到期重试，避免 FIFO 淘汰后反复读盘。
             int start = work.retryCount() == 0 ? next : 0;
+            int depthLimit = StreamsRuntimeLoadPolicy.queueLimit(MAX_RUNTIME_QUEUE_DEPTH);
             for (int index = start; index < plates.size(); index++) {
                 PlateKey key = plates.get(index).key();
                 if (index < next && !work.retryDue(key)) continue;
                 if (ready.test(key)) {
                     work.acknowledgeReady(key);
                 } else {
-                    if (scheduled >= MAX_RUNTIME_PLATES_PER_SCAN || depth.getAsInt() >= MAX_RUNTIME_QUEUE_DEPTH) break;
+                    if (scheduled >= MAX_RUNTIME_PLATES_PER_SCAN || depth.getAsInt() >= depthLimit) break;
                     int result = submit.applyAsInt(key);
                     if (result < 0) break;
                     scheduled += result;

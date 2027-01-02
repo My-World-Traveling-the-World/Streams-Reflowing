@@ -25,6 +25,7 @@ class VanillaFormCellReuseTest {
                 copy(registries, Registries.DENSITY_FUNCTION)));
         long previousTotal = 0;
         long sharedTotal = 0;
+        var fingerprints = new java.util.HashSet<String>();
         for (var preset : List.of(NoiseGeneratorSettings.OVERWORLD, NoiseGeneratorSettings.AMPLIFIED)) {
             var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(preset).value();
             var noise = settings.noiseSettings();
@@ -44,6 +45,11 @@ class VanillaFormCellReuseTest {
                         });
                 var form = FieldFormBuilder.build(access, seed, settings.useLegacyRandomSource(),
                         density, noise.minY(), noise.minY() + noise.height(), noise.getCellHeight());
+                assertNotNull(form.calibrationFingerprint);
+                assertTrue(fingerprints.add(form.calibrationFingerprint), "不同种子和预设应分别校准");
+                var reopened = FieldFormBuilder.build(access, seed, settings.useLegacyRandomSource(),
+                        density, noise.minY(), noise.minY() + noise.height(), noise.getCellHeight());
+                assertEquals(form.calibrationFingerprint, reopened.calibrationFingerprint);
                 var warm = new FormEval(form);
                 var cold = new FormEval(form);
                 var complete = new FormEval(form);

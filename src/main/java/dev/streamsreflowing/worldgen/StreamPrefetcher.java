@@ -19,7 +19,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -127,7 +126,6 @@ public final class StreamPrefetcher {
      * WARNING - void declaration
      */
     public static void onServerTick(MinecraftServer minecraftServer) {
-        boolean bl;
         FlowTrace.maybeReport();
         if (LANE_DIAG) {
             long now = System.currentTimeMillis();
@@ -143,9 +141,12 @@ public final class StreamPrefetcher {
             return;
         }
         if ((I & 3) == 0) GRID_TASKS.retryPending(12);
+        boolean generateRivers = Services.PLATFORM.generateRivers();
+        if (generateRivers && (I & 0x1F) != 0) return;
         // 玩家已请求的网格仍可完成；推测预取在保存、巡航或预生成独占时退让。
-        if (StreamsPrewarmService.runtimePrefetchThreads() <= 0) return;
-        if (!Services.PLATFORM.generateRivers()) {
+        int prefetchThreads = StreamsPrewarmService.runtimePrefetchThreads();
+        if (prefetchThreads <= 0) return;
+        if (!generateRivers) {
             if (Services.PLATFORM.flowVanillaRivers()) {
                 for (ServerLevel serverLevel : minecraftServer.getAllLevels()) {
                     if (!serverLevel.dimension().equals(Level.OVERWORLD) || serverLevel.players().isEmpty()) continue;
@@ -154,10 +155,7 @@ public final class StreamPrefetcher {
             }
             return;
         }
-        boolean bl2 = bl = GRID_TASKS.hasParked();
-        if ((I & 0x1F) != 0) {
-            return;
-        }
+        boolean hadParkedGrids = GRID_TASKS.hasParked();
         if (!A.isEmpty()) {
             HashSet<UUID> hashSet = new HashSet<UUID>();
             for (ServerPlayer serverPlayer : minecraftServer.getPlayerList().getPlayers()) {
@@ -173,7 +171,6 @@ public final class StreamPrefetcher {
             }
         }
         int[] focusPoints = new int[arrayList.size() * 2];
-        boolean bl3 = false;
         for (int focusIndex = 0; focusIndex < arrayList.size(); ++focusIndex) {
             focusPoints[focusIndex * 2] = arrayList.get(focusIndex)[0];
             focusPoints[focusIndex * 2 + 1] = arrayList.get(focusIndex)[1];
@@ -192,18 +189,19 @@ public final class StreamPrefetcher {
             }
         }
         for (ServerLevel serverLevel : minecraftServer.getAllLevels()) {
-            Object object2;
             if (!serverLevel.dimension().equals(Level.OVERWORLD)) continue;
-            RiverEngine riverEngine = StreamsWorldgen.engine(serverLevel);
+            discardQueuedPlatePrefetches();
             if (serverLevel.players().isEmpty()) continue;
+            RiverEngine riverEngine = StreamsWorldgen.engine(serverLevel);
+            if (PREWARM_PREFETCH_ALLOWED && !riverEngine.speculativePrefetchAllowed()) continue;
             int n2 = (int)Math.max(256.0, riverEngine.config().plateScale());
             int n3 = Math.min(n2, Math.max(160, minecraftServer.getPlayerList().getViewDistance() * 16));
             HashMap<PlateKey, Double> hashMap = new HashMap<PlateKey, Double>();
             for (ServerPlayer serverPlayer : serverLevel.players()) {
                 prefetchView(riverEngine, serverPlayer.blockPosition(), n3, PlateSource.PLAYER_VIEW);
                 if (bl32) continue;
-                object2 = StreamPrefetcher.a(serverPlayer);
-                StreamPrefetcher.a(riverEngine, serverPlayer.blockPosition(), (double[])object2, n2, hashMap);
+                double[] direction = StreamPrefetcher.a(serverPlayer);
+                StreamPrefetcher.a(riverEngine, serverPlayer.blockPosition(), direction, n2, hashMap);
                 if (n >= 2) continue;
                 n = Math.max(n, StreamPrefetcher.a(riverEngine, serverPlayer, n2));
             }
@@ -212,13 +210,10 @@ public final class StreamPrefetcher {
                 StreamPrefetcher.a(serverLevel, riverEngine, minecraftServer);
                 continue;
             }
-            StreamPrefetcher.d();
-            ArrayList arrayList2 = new ArrayList(hashMap.entrySet());
-            arrayList2.sort(Map.Entry.comparingByValue());
-            Iterator iterator = arrayList2.iterator();
-            while (iterator.hasNext()) {
-                Map.Entry entry = (Map.Entry)iterator.next();
-                schedulePrefetch(riverEngine, (PlateKey)entry.getKey(), 0, PlateSource.LOOKAHEAD);
+            var lookahead = new ArrayList<>(hashMap.entrySet());
+            lookahead.sort(Map.Entry.comparingByValue());
+            for (var entry : lookahead) {
+                schedulePrefetch(riverEngine, entry.getKey(), 0, PlateSource.LOOKAHEAD);
             }
             ServerLevel serverLevel2 = minecraftServer.getLevel(Level.NETHER);
             if (serverLevel2 != null && !serverLevel2.players().isEmpty()) {
@@ -239,10 +234,10 @@ public final class StreamPrefetcher {
             --n;
         }
         boolean hasParkedGrids = GRID_TASKS.hasParked();
-        if (!bl32 && (bl || hasParkedGrids)) {
+        if (!bl32 && (hadParkedGrids || hasParkedGrids)) {
             n = Math.max(n, 2);
         }
-        StreamPrefetcher.a(n);
+        resizePrefetchPool(n, prefetchThreads);
     }
 
     private static double a(MinecraftServer minecraftServer) {
@@ -289,7 +284,7 @@ public final class StreamPrefetcher {
         return false;
     }
 
-    private static void a(int n) {
+    private static void resizePrefetchPool(int n, int prefetchThreads) {
         int n2;
         // 预热期让路：启动预热期间（StreamsStartupProgress.begin(...) 到 finish()/clear() 之间）
         // 把 prefetch 当作最低活动等级 0 处理，池宽落到 1，CPU 全让给预热。finish() 会把
@@ -321,7 +316,7 @@ public final class StreamPrefetcher {
             // 上面紧急通道的下限可能把 n2 抬到 2~3；预热期一律压平到最小宽度 1。
             n2 = 1;
         }
-        n2 = Math.min(n2, Math.max(1, StreamsPrewarmService.runtimePrefetchThreads()));
+        n2 = Math.min(n2, prefetchThreads);
         synchronized (DEMAND_GATE) {
             int current = b.getMaximumPoolSize();
             if (n2 > current) {
@@ -504,11 +499,12 @@ public final class StreamPrefetcher {
     }
 
     private static void schedulePrefetch(RiverEngine engine, PlateKey key, int priority, PlateSource source) {
-        if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
+        // tick 和原点入口已取得本批预算。排队期间可能由运行期或区块先认领，出队时再复核。
+        if (L || engine.isPlateCached(key)) return;
         long packed = (long)key.cx() << 32 ^ (long)key.cz() & 0xFFFFFFFFL;
-        if (!q.add(packed)) return;
+        if (r.contains(packed) || !q.add(packed)) return;
         b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
-                () -> prefetchPlate(engine, key, packed, priority, source)));
+                () -> prefetchPlate(engine, key, packed, source)));
     }
 
     static CompletableFuture<Void> requestPlates(RiverEngine engine, PlateKey[] keys, PlateSource source) {
@@ -545,47 +541,28 @@ public final class StreamPrefetcher {
         }
     }
 
-    private static boolean urgentQueued() {
-        // PriorityBlockingQueue 中急件的优先级最高，无需复制并遍历整个队列。
-        return b.getQueue().peek() instanceof PrioritizedTask priority && priority.b == -1;
-    }
-
-    private static void prefetchPlate(RiverEngine engine, PlateKey key, long packed, int priority, PlateSource source) {
-        boolean requeued = false;
+    private static void prefetchPlate(RiverEngine engine, PlateKey key, long packed, PlateSource source) {
         try {
-            // 启动期低优先级预取不能抢占正式预热采样。
-            if (L || !prefetchAllowed(engine)) return;
-            long deadline = System.nanoTime() + 60_000_000_000L;
-            while (LowResGrid.urgentWaiterCount() > 0 && RiverEngine.activeBuildCount() >= 4
-                    && System.nanoTime() < deadline) {
-                if (L || !prefetchAllowed(engine) || engine.isPlateCached(key)) return;
-                if (urgentQueued()) {
-                    b.execute(new PrioritizedTask(priority, e.getAndIncrement(), packed,
-                            () -> prefetchPlate(engine, key, packed, priority, source)));
-                    requeued = true;
-                    return;
-                }
-                Thread.sleep(250L);
-            }
-            if (!L && prefetchAllowed(engine)) engine.preparePlate(key, source);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
+            if (L || engine.isPlateCached(key) || !prefetchAllowed(engine)) return;
+            // 区块急件与前瞻共用执行器。繁忙时归还工人，下次按玩家最新位置补提。
+            if (LowResGrid.urgentWaiterCount() > 0 && RiverEngine.activeBuildCount() >= 4) return;
+            engine.preparePlate(key, source);
         } catch (CancellationException cancelled) {
             if (!engine.isClosed()) Constants.LOG.warn("[SR-PREFETCH] 河流板块 {} 预取取消", key, cancelled);
         } catch (Throwable failure) {
             Constants.LOG.warn("[SR-PREFETCH] 河流板块 {} 预取失败", key, failure);
         } finally {
-            if (!requeued) q.remove(packed);
+            q.remove(packed);
         }
     }
 
-    private static void d() {
-        for (Runnable runnable : b.getQueue()) {
-            if (!(runnable instanceof PrioritizedTask)) continue;
-            PrioritizedTask prioritizedTask = (PrioritizedTask)runnable;
-            if (prioritizedTask.b != 0 || prioritizedTask.d == Long.MIN_VALUE || !b.getQueue().remove(prioritizedTask)) continue;
-            q.remove(prioritizedTask.d);
-        }
+    private static void discardQueuedPlatePrefetches() {
+        // 传送后旧邻板与旧前瞻一并撤回。水流网格和区块急件不带板块标记。
+        b.getQueue().removeIf(task -> {
+            if (!(task instanceof PrioritizedTask queued) || queued.d == Long.MIN_VALUE) return false;
+            q.remove(queued.d);
+            return true;
+        });
     }
 
     private static void a(RiverEngine riverEngine, ServerLevel serverLevel) {
@@ -620,8 +597,8 @@ public final class StreamPrefetcher {
             if (serverLevel == null || !Services.PLATFORM.generateRivers() || !serverLevel.dimension().equals(Level.OVERWORLD)) {
                 return;
             }
-            if (PREWARM_PREFETCH_ALLOWED
-                    && !dev.streamsreflowing.compat.streamscontrol.StreamsPrewarmService.speculativePrefetchAllowed(serverLevel)) return;
+            if (L || StreamsPrewarmService.runtimePrefetchThreads() <= 0
+                    || PREWARM_PREFETCH_ALLOWED && !StreamsPrewarmService.speculativePrefetchAllowed(serverLevel)) return;
             RiverEngine riverEngine = StreamsWorldgen.engine(serverLevel);
             int n3 = (int)Math.max(256.0, riverEngine.config().plateScale());
             int n4 = Math.min(n3, Math.max(160, serverLevel.getServer().getPlayerList().getViewDistance() * 16));
@@ -668,7 +645,7 @@ public final class StreamPrefetcher {
     }
 
     private static void scheduleUrgent(RiverEngine riverEngine, PlateKey plateKey, PlateSource source) {
-        if (L || !prefetchAllowed(riverEngine) || riverEngine.isPlateCached(plateKey)) {
+        if (L || riverEngine.isPlateCached(plateKey)) {
             return;
         }
         long l = (long)plateKey.cx() << 32 ^ (long)plateKey.cz() & 0xFFFFFFFFL;
@@ -677,7 +654,9 @@ public final class StreamPrefetcher {
         }
         d.execute(new PrioritizedTask(-1, e.getAndIncrement(), () -> {
             try {
-                if (!L && prefetchAllowed(riverEngine)) riverEngine.preparePlate(plateKey, source);
+                if (!L && !riverEngine.isPlateCached(plateKey) && prefetchAllowed(riverEngine)) {
+                    riverEngine.preparePlate(plateKey, source);
+                }
             } catch (CancellationException cancelled) {
                 if (!riverEngine.isClosed()) Constants.LOG.warn("[SR-URGENT] 河流板块 {} 紧急预取取消", plateKey, cancelled);
             } catch (Throwable failure) {

@@ -169,6 +169,12 @@ public final class PlateRiverCache implements AutoCloseable {
         return entry != null && entry.claimed;
     }
 
+    /** 运行期预热可以订阅前瞻或区块已认领的板，无需占住一个工人等待。 */
+    public CompletableFuture<Void> completionIfClaimed(PlateKey key) {
+        Entry entry = entries.get(key);
+        return entry != null && entry.claimed ? entry.result.thenApply(network -> null) : null;
+    }
+
     /** 远景只读已发布引用；未命中绝不认领、等待或访问磁盘。 */
     public RiverNetwork peek(PlateKey key) {
         Entry entry=entries.get(key);

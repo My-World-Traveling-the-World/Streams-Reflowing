@@ -8,6 +8,40 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 独立旧查询核对全部采样字段；冷查询、同格复用和跨索引缓存必须同时覆盖。 */
 class NearestRiverIndexEquivalenceTest {
+    @Test void branchingAndMergingRetainTheSteepestGradeAndSeparateChains() {
+        var segments = List.of(
+                seg(-6, 0, -3, 0, 81, 80, 2), seg(-3, 0, 0, 0, 80, 79, 2),
+                seg(0, -3, 0, 0, 85, 79, 2), seg(0, 3, 0, 0, 81, 79, 2),
+                seg(0, 0, 3, 0, 79, 78, 2), seg(3, 0, 6, 0, 78, 77, 2),
+                seg(6, 0, 9, 0, 77, 76, 2), seg(6, 0, 6, 3, 77, 76, 2),
+                seg(6, 3, 6, 6, 76, 75, 2));
+        var index = new NearestRiverIndex(segments, 24, 16, 1.4);
+        var old = new FrozenNearestRiverIndex(segments, 24, 16, 1.4);
+        for (int id = 0; id < segments.size(); id++) {
+            var segment = segments.get(id);
+            double x = (segment.x1() + segment.x2()) / 2;
+            double z = (segment.z1() + segment.z2()) / 2;
+            assertEquals(old.nearest(x, z, 8), index.nearest(x, z, 8));
+            assertEquals(old.nearestCoveringForeign(x, z, 8, id), index.nearestCoveringForeign(x, z, 8, id));
+            assertEquals(old.lowerNeighborGrade(x, z, 8, id, 90, 1), index.lowerNeighborGrade(x, z, 8, id, 90, 1));
+        }
+    }
+
+    @Test void unsignedBucketIdsAndWideFallbackKeepTheLastSegmentReachable() {
+        for (int count : new int[] {65_536, 65_537}) {
+            var segments = new ArrayList<>(java.util.Collections.nCopies(count - 1,
+                    seg(-96, -96, -92, -96, 70, 68, 1)));
+            segments.add(seg(32, 32, 38, 32, 70, 68, 2));
+            var index = new NearestRiverIndex(segments, 0, 16, 1.4);
+            for (int pass = 0; pass < 3; pass++) {
+                assertEquals(count - 1, index.nearestTiered(35, 32, 2).segId());
+                assertEquals(count - 1, index.nearestCoveringForeign(35, 32, 2, 0).segId());
+                assertTrue(index.inAnyChannel(35, 32, 2));
+                assertTrue(index.anyCorridorWithin(35, 32, 2, 0));
+            }
+        }
+    }
+
     @Test void allQueriesMatchFrozenOnLongOverlappingAndDegenerateSegments() {
         var random = new Random(8116103);
         int samples = 0, hits = 0, wet = 0, dryWithFallback = 0;

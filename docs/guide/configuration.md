@@ -140,7 +140,7 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 | `runtimeStrideChunks` | `128` | `1..8192` | 玩家移动超过该区块距离后触发新一轮扫描（自动钳位至 `<= runtimeRadiusChunks`） |
 | `runtimeScanIntervalTicks` | `1200` | `20..1200` | 游玩期定时扫描间隔（Tick，默认 1200 ticks = 60 秒，带 600 tick 相位偏移与 RoadWeaver 错峰） |
 | `startupSamplerThreads` | `0` | `0..CPU核心数` | 开局地形采样线程数；`0` 按 CPU 核心与最大堆内存自动决定（推荐保持 `0`） |
-| `runtimeSamplerThreads` | `2` | `1..min(8, CPU核心数)` | 游玩期地形采样线程数（还会受负载政策动态限流） |
+| `runtimeSamplerThreads` | `2` | `1..min(8, CPU核心数)` | 游玩期共享地形采样上限。AutoTune 报告帧忙或堆收紧时降到 1，高压时只在后台队列清空后再补一板 |
 | `startupPlateWorkers` | `0` | `0..min(12, CPU核心数)` | 开局并发建板拥有者数量；`0` 按采样线程池自动缩放 |
 | `maxRiverPlanY` | `140` | `-64..3200` | 河流与湖泊的施工高度上限。水面或河床高于该 Y 时，实际生成、`RiverPlanApi` 与远景预览均返回无水道，恰好等于上限时保留 |
 
@@ -169,6 +169,8 @@ Streams Reflowing 在 Fabric 端使用三份 `.properties` 配置文件与两套
 从 Mod Menu 或创建世界的游戏页签打开设置。河流与湖泊、河道形态、群系与植被、水流与生物、预热与性能、粒子与声音、提示与兼容七个分类共 70 项。常用页的六个快捷项与原分类共用草稿。搜索支持配置键，切换分类或调整窗口大小可继续编辑，确认保存后写回有变更的文件。
 
 `enabled` 同时控制开局和游玩期预热。只想跳过出生点预热时，保留 `enabled=true` 并设置 `startupRadiusChunks=0`。游玩期预热还需要 `runtimeEnabled=true` 和大于零的 `runtimeRadiusChunks`。河流水面或河床高度上限由 `maxRiverPlanY` 控制，默认 140 格。
+
+游玩期仍有待处理板块时，每 20 tick 检查一次玩家中心。跨过 `runtimeStrideChunks` 或离开主世界后，系统合并所有玩家的范围并撤下范围外尚未开工的预热任务。真实区块需求优先，视野和前瞻采样可在有限批次内提前。
 
 ![河流设置](config-screen.png)
 

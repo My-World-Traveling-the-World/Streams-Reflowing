@@ -5,12 +5,9 @@ package dev.streamsreflowing.core.river;
 
 import dev.streamsreflowing.core.river.RiverSample;
 import dev.streamsreflowing.core.river.RiverSegment;
-import java.io.Serializable;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 
 public final class NearestRiverIndex {
     private static final double a = 16.0;
@@ -38,7 +35,10 @@ public final class NearestRiverIndex {
     private final double[] w;
     private final int[] x;
     private final int y;
-    private final int[] aa;
+    // 同一段跨多个桶，大部分板的本地编号只需 16 位。超出无符号范围时保留 int。
+    private final char[] narrowIds;
+    private final int[] wideIds;
+    private final Object queryIdentity = new Object();
     private final int[] ab;
     private final int ac;
     private final int ad;
@@ -57,11 +57,8 @@ public final class NearestRiverIndex {
 
     public NearestRiverIndex(List<RiverSegment> list, double d, int n, double d2) {
         int n2;
-        Object object;
         RiverSegment riverSegment;
         int n3;
-        Integer integer;
-        Map<Long, Integer> serializable;
         int n4;
         this.f = list;
         this.y = Math.max(1, n);
@@ -112,9 +109,10 @@ public final class NearestRiverIndex {
         for (int i = 1; i <= n25; ++i) {
             this.ab[i] = this.ab[i] + this.ab[i - 1];
         }
-        this.aa = new int[this.ab[n25]];
-        int[] nArray9 = new int[n25];
-        System.arraycopy(this.ab, 0, nArray9, 0, n25);
+        int entries = this.ab[n25];
+        boolean narrow = list.size() <= Character.MAX_VALUE + 1;
+        this.narrowIds = narrow ? new char[entries] : null;
+        this.wideIds = narrow ? null : new int[entries];
         for (n4 = 0; n4 < list.size(); ++n4) {
             RiverSegment riverSegment2 = list.get(n4);
             int n5 = this.a(riverSegment2.minX() - d);
@@ -125,11 +123,15 @@ public final class NearestRiverIndex {
                 int n9 = i - this.ac;
                 for (int j = n7; j <= n8; ++j) {
                     int n10 = n9 + this.ae * (j - this.ad);
-                    this.aa[nArray9[n10]] = n4;
-                    nArray9[n10] = nArray9[n10] + 1;
+                    int at = this.ab[n10]++;
+                    if (narrow) narrowIds[at] = (char) n4;
+                    else wideIds[at] = n4;
                 }
             }
         }
+        // 每个桶的写游标现在恰为下一个桶的起点，整体右移恢复偏移表。
+        System.arraycopy(this.ab, 0, this.ab, 1, n25);
+        this.ab[0] = 0;
         n4 = list.size();
         this.g = new double[n4];
         this.h = new double[n4];
@@ -166,36 +168,43 @@ public final class NearestRiverIndex {
         this.v = new boolean[list.size()];
         this.u = new double[list.size()];
         Arrays.fill(this.u, Double.MAX_VALUE);
-        HashSet hashSet = new HashSet(list.size() * 2);
-        HashMap<Long, Integer> hashMap2 = new HashMap<Long, Integer>(list.size() * 2);
-        HashMap<Long, Integer> hashMap3 = new HashMap<Long, Integer>(list.size() * 2);
+        var steepestByEnd = new HashMap<Long, Integer>(list.size() * 2);
+        var lastByStart = new HashMap<Long, Integer>(list.size() * 2);
+        // 汇流和分叉只需知道是否唯一，把重复标志放在最终被选中的河段上。
+        boolean[] multipleStarts = new boolean[list.size()];
+        boolean[] multipleEnds = new boolean[list.size()];
         for (int i = 0; i < list.size(); ++i) {
-            RiverSegment riverSegment4 = list.get(i);
-            hashSet.add(NearestRiverIndex.a(riverSegment4.x1(), riverSegment4.z1()));
-            hashMap3.put(NearestRiverIndex.a(riverSegment4.x1(), riverSegment4.z1()), i);
-            long l2 = NearestRiverIndex.a(riverSegment4.x2(), riverSegment4.z2());
-            integer = hashMap2.get(l2);
-            if (integer != null && !(NearestRiverIndex.a(riverSegment4) > NearestRiverIndex.a(list.get(integer)))) continue;
-            hashMap2.put(l2, i);
+            var segment = list.get(i);
+            multipleStarts[i] = lastByStart.put(a(segment.x1(), segment.z1()), i) != null;
+            long end = a(segment.x2(), segment.z2());
+            Integer previous = steepestByEnd.get(end);
+            if (previous != null && !(a(segment) > a(list.get(previous)))) {
+                multipleEnds[previous] = true;
+                continue;
+            }
+            multipleEnds[i] = previous != null;
+            steepestByEnd.put(end, i);
         }
-        boolean[] blArray = new boolean[list.size()];
+        int[] downstream = new int[list.size()];
+        int[] upstream = new int[list.size()];
         for (n3 = 0; n3 < list.size(); ++n3) {
-            RiverSegment riverSegment5 = list.get(n3);
-            blArray[n3] = !hashSet.contains(NearestRiverIndex.a(riverSegment5.x2(), riverSegment5.z2()));
+            var segment = list.get(n3);
+            downstream[n3] = lastByStart.getOrDefault(a(segment.x2(), segment.z2()), -1);
+            upstream[n3] = steepestByEnd.getOrDefault(a(segment.x1(), segment.z1()), -1);
         }
         block8: for (n3 = 0; n3 < list.size(); ++n3) {
             int n9 = n3;
             double d7 = 0.0;
             for (int i = 0; i < 64; ++i) {
-                if (blArray[n9]) {
+                int next = downstream[n9];
+                if (next < 0) {
                     this.t[n3] = d7 <= 6.0;
                     this.u[n3] = d7;
                     continue block8;
                 }
                 riverSegment = list.get(n9);
-                object = (Integer)hashMap3.get(NearestRiverIndex.a(riverSegment.x2(), riverSegment.z2()));
-                if (object == null || (Integer)object == n9 || (d7 += Math.hypot(riverSegment.x2() - riverSegment.x1(), riverSegment.z2() - riverSegment.z1())) > 64.0) continue block8;
-                n9 = (Integer)object;
+                if (next == n9 || (d7 += Math.hypot(riverSegment.x2() - riverSegment.x1(), riverSegment.z2() - riverSegment.z1())) > 64.0) continue block8;
+                n9 = next;
             }
         }
         block10: for (n3 = 0; n3 < list.size(); ++n3) {
@@ -203,60 +212,50 @@ public final class NearestRiverIndex {
             double d8 = 0.0;
             for (int i = 0; i < 64; ++i) {
                 riverSegment = list.get(n10);
-                object = (Integer)hashMap2.get(NearestRiverIndex.a(riverSegment.x1(), riverSegment.z1()));
-                if (object == null || (Integer)object == n10) {
+                int previous = upstream[n10];
+                if (previous < 0 || previous == n10) {
                     this.v[n3] = d8 <= 6.0;
                     continue block10;
                 }
                 if ((d8 += Math.hypot(riverSegment.x2() - riverSegment.x1(), riverSegment.z2() - riverSegment.z1())) > 6.0) continue block10;
-                n10 = (Integer)object;
+                n10 = previous;
             }
         }
-        double[] dArray = new double[list.size()];
+        double[] localGrades = new double[list.size()];
         for (n2 = 0; n2 < list.size(); ++n2) {
-            dArray[n2] = this.a(n2, hashMap2);
+            localGrades[n2] = upstreamGrade(n2, upstream);
         }
         this.w = new double[list.size()];
         for (n2 = 0; n2 < list.size(); ++n2) {
-            RiverSegment riverSegment6;
-            Integer n11;
-            RiverSegment riverSegment7;
-            double d9 = dArray[n2];
-            int n12 = n2;
-            double d10 = 0.0;
-            for (int i = 0; i < 64 && d10 < 16.0 && (n11 = (Integer)hashMap2.get(NearestRiverIndex.a((riverSegment6 = list.get(n12)).x1(), riverSegment6.z1()))) != null && n11 != n12; d10 += Math.hypot(riverSegment7.x2() - riverSegment7.x1(), riverSegment7.z2() - riverSegment7.z1()), ++i) {
-                d9 = Math.max(d9, dArray[n11]);
-                riverSegment7 = list.get(n11);
-                n12 = n11;
+            double grade = localGrades[n2];
+            int current = n2;
+            double distance = 0.0;
+            for (int i = 0; i < 64 && distance < 16.0; i++) {
+                int previous = upstream[current];
+                if (previous < 0 || previous == current) break;
+                grade = Math.max(grade, localGrades[previous]);
+                var segment = list.get(previous);
+                distance += Math.hypot(segment.x2() - segment.x1(), segment.z2() - segment.z1());
+                current = previous;
             }
-            this.w[n2] = d9;
-        }
-        HashMap<Long, Integer> hashMap4 = new HashMap<Long, Integer>(list.size() * 2);
-        HashMap<Long, Integer> hashMap5 = new HashMap<Long, Integer>(list.size() * 2);
-        serializable = new HashMap<Long, Integer>(list.size() * 2);
-        HashMap<Long, Integer> hashMap6 = new HashMap<Long, Integer>(list.size() * 2);
-        for (int i = 0; i < list.size(); ++i) {
-            object = list.get(i);
-            long l3 = NearestRiverIndex.a(((RiverSegment)object).x1(), ((RiverSegment)object).z1());
-            long l4 = NearestRiverIndex.a(((RiverSegment)object).x2(), ((RiverSegment)object).z2());
-            hashMap4.merge(l3, 1, Integer::sum);
-            serializable.put(l3, i);
-            hashMap5.merge(l4, 1, Integer::sum);
-            hashMap6.put(l4, i);
-        }
-        int[] nArray = new int[list.size()];
-        for (int i = 0; i < nArray.length; ++i) {
-            nArray[i] = i;
-        }
-        for (Map.Entry entry : serializable.entrySet()) {
-            long l5 = (Long)entry.getKey();
-            if (hashMap4.getOrDefault(l5, 0) != 1 || hashMap5.getOrDefault(l5, 0) != 1) continue;
-            NearestRiverIndex.a(nArray, (Integer)hashMap6.get(l5), (Integer)entry.getValue());
+            this.w[n2] = grade;
         }
         this.x = new int[list.size()];
-        for (int i = 0; i < this.x.length; ++i) {
-            this.x[i] = NearestRiverIndex.a(nArray, i);
+        for (int i = 0; i < x.length; ++i) {
+            x[i] = i;
         }
+        for (int start : lastByStart.values()) {
+            int end = upstream[start];
+            if (end < 0 || multipleStarts[start] || multipleEnds[end]) continue;
+            NearestRiverIndex.a(x, end, start);
+        }
+        for (int i = 0; i < this.x.length; ++i) {
+            this.x[i] = NearestRiverIndex.a(x, i);
+        }
+    }
+
+    private int segmentId(int at) {
+        return narrowIds != null ? narrowIds[at] : wideIds[at];
     }
 
     private static int a(int[] nArray, int n) {
@@ -275,20 +274,19 @@ public final class NearestRiverIndex {
         }
     }
 
-    private double a(int n, Map<Long, Integer> map) {
-        RiverSegment riverSegment;
-        Integer n2;
-        RiverSegment riverSegment2;
-        RiverSegment riverSegment3 = this.f.get(n);
-        double d = riverSegment3.y1() - riverSegment3.y2();
-        double d2 = Math.hypot(riverSegment3.x2() - riverSegment3.x1(), riverSegment3.z2() - riverSegment3.z1());
-        int n3 = n;
-        for (int i = 0; i < 64 && d2 < 4.0 && (n2 = map.get(NearestRiverIndex.a((riverSegment = this.f.get(n3)).x1(), riverSegment.z1()))) != null && n2 != n3; d2 += Math.hypot(riverSegment2.x2() - riverSegment2.x1(), riverSegment2.z2() - riverSegment2.z1()), ++i) {
-            riverSegment2 = this.f.get(n2);
-            d += riverSegment2.y1() - riverSegment2.y2();
-            n3 = n2;
+    private double upstreamGrade(int current, int[] upstream) {
+        var segment = f.get(current);
+        double drop = segment.y1() - segment.y2();
+        double distance = Math.hypot(segment.x2() - segment.x1(), segment.z2() - segment.z1());
+        for (int i = 0; i < 64 && distance < 4.0; i++) {
+            int previous = upstream[current];
+            if (previous < 0 || previous == current) break;
+            segment = f.get(previous);
+            drop += segment.y1() - segment.y2();
+            distance += Math.hypot(segment.x2() - segment.x1(), segment.z2() - segment.z1());
+            current = previous;
         }
-        return d2 > 1.0E-6 ? Math.max(0.0, d) / d2 : 0.0;
+        return distance > 1.0E-6 ? Math.max(0.0, drop) / distance : 0.0;
     }
 
     private static double a(RiverSegment riverSegment) {
@@ -435,7 +433,7 @@ public final class NearestRiverIndex {
         int n5 = (int)Math.floor(d2 / 16.0);
         long l2 = (long)n4 << 32 ^ (long)n5 & 0xFFFFFFFFL;
         for (TieredCand d4 : tieredCandArray = A.get()) {
-            if (d4.a != this || d4.b != l2 || d4.c != d3) continue;
+            if (d4.identity != queryIdentity || d4.b != l2 || d4.c != d3) continue;
             return d4.d;
         }
         // 一条河段可跨多个桶；先去重，避免重复计算相同投影及大半径重复数组。
@@ -464,7 +462,8 @@ public final class NearestRiverIndex {
         nArray = B.get();
         TieredCand tieredCand = tieredCandArray[nArray[0]];
         nArray[0] = nArray[0] + 1 & 63;
-        tieredCand.a = this;
+        // 工作线程可跨存档存活，缓存只需区分索引身份，避免长期引用整个河网。
+        tieredCand.identity = queryIdentity;
         tieredCand.b = l2;
         tieredCand.c = d3;
         tieredCand.d = nArray8;
@@ -478,7 +477,8 @@ public final class NearestRiverIndex {
         for (int x = fromX; x <= toX; x++) {
             for (int z = fromZ; z <= toZ; z++) {
                 int bucket = x - this.ac + this.ae * (z - this.ad);
-                collector.addRange(this.aa, this.ab[bucket], this.ab[bucket + 1]);
+                if (narrowIds != null) collector.addRange(narrowIds, ab[bucket], ab[bucket + 1]);
+                else collector.addRange(wideIds, ab[bucket], ab[bucket + 1]);
             }
         }
     }
@@ -500,7 +500,7 @@ public final class NearestRiverIndex {
         for (int bx = minX; bx <= maxX; bx++) for (int bz = minZ; bz <= maxZ; bz++) {
             int bucket = bx - ac + ae * (bz - ad);
             for (int at = ab[bucket]; at < ab[bucket + 1]; at++) {
-                int id = aa[at];
+                int id = segmentId(at);
                 if (visited != null && !visited.firstVisit(id)) continue;
                 double dxBox = Math.max(0, Math.max(l[id] - x, x - m[id]));
                 double dzBox = Math.max(0, Math.max(n[id] - z, z - o[id]));
@@ -533,7 +533,7 @@ public final class NearestRiverIndex {
                 if (n7 < 0 || n7 >= this.af) continue;
                 int n8 = n6 + this.ae * n7;
                 for (int n9 = this.ab[n8]; n9 < this.ab[n8 + 1]; ++n9) {
-                    int n5 = this.aa[n9];
+                    int n5 = segmentId(n9);
                     double d7 = this.l[n5] > d3 ? this.l[n5] - d3 : (this.m[n5] < d ? d - this.m[n5] : 0.0);
                     double d8 = this.n[n5] > d4 ? this.n[n5] - d4 : (this.o[n5] < d2 ? d2 - this.o[n5] : 0.0);
                     if (!(d7 * d7 + d8 * d8 <= this.r[n5])) continue;
@@ -578,7 +578,7 @@ public final class NearestRiverIndex {
                 int n18 = n16 + this.ae * n17;
                 double d6 = d4 < d3 ? d4 : d3;
                 for (int n19 = this.ab[n18]; n19 < this.ab[n18 + 1]; ++n19) {
-                    int n8 = this.aa[n19];
+                    int n8 = segmentId(n19);
                     // 排除的整条河链不参与几何计算，也无需为它逐段标记代次。
                     if (this.x[n8] == n2) continue;
                     if (visited != null && !visited.firstVisit(n8)) continue;
@@ -653,7 +653,7 @@ public final class NearestRiverIndex {
                 if (n7 < 0 || n7 >= this.af) continue;
                 int n8 = n6 + this.ae * n7;
                 for (int n9 = this.ab[n8]; n9 < this.ab[n8 + 1]; ++n9) {
-                    int n5 = this.aa[n9];
+                    int n5 = segmentId(n9);
                     double d4;
                     RiverSegment riverSegment = this.f.get(n5);
                     if (!(riverSegment.distanceAt(d, d2, d4 = riverSegment.clampParam(d, d2)) <= riverSegment.widthAt(d4))) continue;
@@ -673,7 +673,7 @@ public final class NearestRiverIndex {
     }
 
     private static final class TieredCand {
-        NearestRiverIndex a;
+        Object identity;
         long b;
         double c;
         int[] d;

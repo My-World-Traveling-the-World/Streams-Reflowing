@@ -57,43 +57,43 @@ final class StreamsRuntimeLoadPolicy {
         return PAUSE_NANOS;
     }
 
+    /** Startup shares a sampler pool across all plates. Only memory limits admission here. */
+    static int startupLimit(int maximum) {
+        return switch (Integer.getInteger("plaincraft.autotune.heapPressure", 0)) {
+            case 3 -> 1;
+            case 2 -> Math.max(1, maximum / 2);
+            case 1 -> Math.max(1, maximum * 3 / 4);
+            default -> maximum;
+        };
+    }
+
+    /** 游玩期配置是采样上限。AutoTune 缺席时沿用配置，高压时仍留一条进度通道。 */
+    static int samplerLimit() {
+        if (Integer.getInteger("plaincraft.autotune.heapPressure", 0) >= 1
+                || Integer.getInteger("plaincraft.autotune.framePressure", 1) >= 2) return 1;
+        return StreamsPrewarmConfig.current().runtimeSamplerThreads();
+    }
+
+    static int queueLimit(int normal) {
+        if (Integer.getInteger("plaincraft.autotune.heapPressure", 0) >= 2
+                || Integer.getInteger("plaincraft.autotune.framePressure", 1) >= 3) return 1;
+        return normal;
+    }
+
     static int recommendedThreads() {
         if (StreamsSamplerModeController.isChunkyExclusive()) return 0;
         if (cruiseActive()) return 0;
         if (chunkyActive()) return 0;
-        int maximum = hardMaximumThreads();
+        int maximum = Math.min(hardMaximumThreads(), samplerLimit());
         Integer adaptive = adaptiveThreads(maximum);
         if (adaptive != null) return Math.max(0, Math.min(maximum, adaptive));
-        return fallbackThreads(
-                maximum,
-                chunkyActive(),
-                foregroundActivity(),
-                interactionActive());
-    }
-
-    static boolean isTravelPaused() {
-        return cruiseActive();
-    }
-
-    static int fallbackThreads(
-            int hardMaximum,
-            boolean chunkyActive,
-            boolean foregroundActive,
-            boolean interactionActive) {
-        int maximum = Math.max(1, hardMaximum);
-        if (interactionActive) return 1;
-        if (foregroundActive) return Math.min(maximum, Math.max(2, (maximum + 1) / 2));
-        if (chunkyActive) return 0;
+        if (interactionActive()) return 1;
+        if (foregroundActivity()) return Math.min(maximum, Math.max(2, (maximum + 1) / 2));
         return maximum;
-    }
-
-    static boolean awaitPermit() {
-        return awaitPermit(() -> true);
     }
 
     /** 世界已经关闭时及时退出压力等待，不让旧工作持续占住运行期线程。 */
     static boolean awaitPermit(java.util.function.BooleanSupplier alive) {
-        if (StreamsSamplerModeController.isChunkyExclusive() || chunkyActive()) return false;
         while (alive.getAsBoolean() && recommendedThreads() <= 0 && !Thread.currentThread().isInterrupted()) {
             if (StreamsSamplerModeController.isChunkyExclusive() || chunkyActive()) return false;
             LockSupport.parkNanos(PAUSE_NANOS);
@@ -144,7 +144,7 @@ final class StreamsRuntimeLoadPolicy {
     /**
      * 各 provider 给 streams 的推荐线程数的<b>最小值</b>。
      *
-     * @return {@code null} 表示无人推荐（调用方用 {@link #fallbackThreads}）
+     * @return {@code null} 表示无人推荐，按前台活动调整
      */
     static Integer adaptiveThreads(int currentThreads) {
         int best = -1;

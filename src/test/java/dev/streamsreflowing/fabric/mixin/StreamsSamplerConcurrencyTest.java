@@ -70,7 +70,7 @@ class StreamsSamplerConcurrencyTest {
                 assertTrue(executor.coreLowered.await(5, TimeUnit.SECONDS));
 
                 adaptive.set(4);
-                assertEquals(4, StreamsSamplerModeController.threadPoolThreadLimit());
+                assertEquals(2, StreamsSamplerModeController.threadPoolThreadLimit(), "自适应建议受游玩期配置上限约束");
                 var entered = new CountDownLatch(1);
                 var growingThread = new AtomicReference<Thread>();
                 var growing = workers.submit(() -> {
@@ -86,10 +86,10 @@ class StreamsSamplerConcurrencyTest {
 
                 executor.continueShrink.countDown();
                 assertDoesNotThrow(() -> shrinking.get(5, TimeUnit.SECONDS),
-                        "降容写入 max=1 之前，另一位调节者不能把 core 改成 4");
+                        "降容写入 max=1 之前，另一位调节者不能把 core 改成 2");
                 growing.get(5, TimeUnit.SECONDS);
-                assertEquals(4, executor.getCorePoolSize());
-                assertEquals(4, executor.getMaximumPoolSize());
+                assertEquals(2, executor.getCorePoolSize());
+                assertEquals(2, executor.getMaximumPoolSize());
             } finally {
                 executor.continueShrink.countDown();
                 workers.shutdown();

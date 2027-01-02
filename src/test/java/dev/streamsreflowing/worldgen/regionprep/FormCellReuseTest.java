@@ -8,6 +8,32 @@ import org.junit.jupiter.api.Test;
 
 /** 逐列冷求值对照同单元复用，覆盖负坐标、语义切换和线程隔离。 */
 class FormCellReuseTest {
+    @Test void sharedNoiseMatchesIndependentBranchesAcrossPinsLayersAndStampRollover() throws Exception {
+        var source = form();
+        var noise = new FieldForm.NoiseNode(0, 0.12, 0.09);
+        var shared = new FieldForm.Interp(new FieldForm.Bin(FieldForm.BinOp.ADD, noise,
+                new FieldForm.Bin(FieldForm.BinOp.ADD, new FieldForm.FlatCache(noise), noise)));
+        var copies = new FieldForm.Interp(new FieldForm.Bin(FieldForm.BinOp.ADD,
+                new FieldForm.NoiseNode(0, 0.12, 0.09),
+                new FieldForm.Bin(FieldForm.BinOp.ADD,
+                        new FieldForm.FlatCache(new FieldForm.NoiseNode(0, 0.12, 0.09)),
+                        new FieldForm.NoiseNode(0, 0.12, 0.09))));
+        var actual = new FormEval(new FieldForm(shared, source.noises, -32, 128, 8));
+        var reference = new FormEval(new FieldForm(copies, source.noises, -32, 128, 8));
+        var stamp = FormEval.class.getDeclaredField("pointStamp");
+        stamp.setAccessible(true);
+        for (boolean pin : List.of(true, false)) for (boolean floats : List.of(true, false)) {
+            actual.d = reference.d = pin;
+            actual.f = reference.f = floats;
+            stamp.setInt(actual, Integer.MIN_VALUE + 4);
+            // 选 3 格单元，保证 FlatCache 的四格对齐会落到不同 XZ。
+            var expected = reference.markerCorners(List.of(copies), -7, 10, -32, 128, 8, 3);
+            var computed = actual.markerCorners(List.of(shared), -7, 10, -32, 128, 8, 3);
+            for (int column = 0; column < 4; column++) assertArrayEquals(expected[column], computed[column]);
+            assertEquals(height(reference, -7, 10), height(actual, -7, 10));
+        }
+    }
+
     private static FieldForm form() {
         int[] permutation = new int[256];
         for (int i = 0; i < 256; i++) permutation[i] = i;

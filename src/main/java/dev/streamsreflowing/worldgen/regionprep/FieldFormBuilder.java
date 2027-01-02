@@ -3,6 +3,8 @@
  */
 package dev.streamsreflowing.worldgen.regionprep;
 
+import com.google.common.hash.Hasher;
+import com.google.common.hash.Hashing;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -51,6 +53,7 @@ public final class FieldFormBuilder {
     private IdentityHashMap<Object, String> k;
     private final Map<String, FieldForm.Spline> l = new HashMap<String, FieldForm.Spline>();
     private final Map<String, DensityFunction.NoiseHolder> m = new HashMap<String, DensityFunction.NoiseHolder>();
+    private boolean hasExternal;
     private static final double[][] n;
 
     private FieldFormBuilder(RegistryAccess registryAccess, long l) {
@@ -75,7 +78,34 @@ public final class FieldFormBuilder {
             lastDebugJson = jsonObject.toString();
         }
         lastTypeCensus = fieldFormBuilder.a.toString();
-        return new FieldForm(node, fieldFormBuilder.h.b, n, n2, n3);
+        return new FieldForm(node, fieldFormBuilder.h.b, n, n2, n3,
+                fieldFormBuilder.calibrationFingerprint(jsonElement));
+    }
+
+    private String calibrationFingerprint(JsonElement root) {
+        if (hasExternal) return null;
+        // 数据包可原地替换同名密度函数或噪声。写入展开的引用和实际播种后的参数。
+        Hasher hash = Hashing.sha256().newHasher()
+                .putUnencodedChars(root.toString()).putChar('\n').putUnencodedChars(d.toString());
+        for (var noise : h.b) {
+            hash.putInt(noise.name.length()).putUnencodedChars(noise.name)
+                    .putBoolean(noise.normal).putDouble(noise.valueFactor);
+            appendPerlin(hash, noise.first);
+            if (noise.normal) appendPerlin(hash, noise.second);
+        }
+        return hash.hash().toString();
+    }
+
+    private static void appendPerlin(Hasher hash, FieldForm.PerlinState state) {
+        hash.putDouble(state.lowestFreqInputFactor).putDouble(state.lowestFreqValueFactor)
+                .putInt(state.amplitudes.length);
+        for (int octave = 0; octave < state.amplitudes.length; octave++) {
+            hash.putDouble(state.amplitudes[octave]).putDouble(state.xo[octave])
+                    .putDouble(state.yo[octave]).putDouble(state.zo[octave]);
+            int[] permutation = state.perm[octave];
+            hash.putInt(permutation == null ? 0 : permutation.length);
+            if (permutation != null) for (int index : permutation) hash.putByte((byte) index);
+        }
     }
 
     static DensityFunction a(DensityFunction densityFunction) {
@@ -246,6 +276,7 @@ public final class FieldFormBuilder {
             throw new Unsupported("density function type: " + string + " (" + list.size() + " live candidates, none matched)");
         }
         this.a.merge(string + " (external)", 1, Integer::sum);
+        hasExternal = true;
         DensityFunction densityFunction2 = densityFunction;
         ThreadLocal<Ctx> threadLocal = ThreadLocal.withInitial(Ctx::new);
         return new FieldForm.Extern((n, n2, n3) -> {

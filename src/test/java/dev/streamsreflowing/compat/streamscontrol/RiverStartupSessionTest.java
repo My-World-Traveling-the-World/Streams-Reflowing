@@ -16,6 +16,46 @@ import static org.junit.jupiter.api.Assertions.*;
 class RiverStartupSessionTest {
     @AfterEach void clear() { StreamsStartupProgress.clear(); }
 
+    @Test void highHeapLeavesOneOwnerThenRecoversWithoutLosingPlates() throws Exception {
+        String heap = "plaincraft.autotune.heapPressure";
+        String frame = "plaincraft.autotune.framePressure";
+        String oldHeap = System.setProperty(heap, "3");
+        String oldFrame = System.setProperty(frame, "3");
+        var session = new RiverStartupSession(StreamsSamplerModeController::enterInitialGeneration,
+                StreamsSamplerModeController::exitInitialGeneration);
+        var first = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var rest = new CountDownLatch(19);
+        var visits = new java.util.concurrent.atomic.AtomicIntegerArray(20);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            session.enter();
+            assertEquals(1, StreamsSamplerModeController.desiredThreadLimit());
+            var jobs = session.submitPlates(pool, 20, 4, slot -> {
+                visits.incrementAndGet(slot);
+                if (slot != 0) {
+                    rest.countDown();
+                    return;
+                }
+                first.countDown();
+                try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException failure) { throw new AssertionError(failure); }
+            });
+            try {
+                assertTrue(first.await(5, TimeUnit.SECONDS));
+                assertEquals(19, rest.getCount());
+                System.setProperty(heap, "0");
+                assertEquals(StreamsPrewarmConfig.current().startupSamplerThreads(), StreamsSamplerModeController.desiredThreadLimit());
+                assertTrue(rest.await(4, TimeUnit.SECONDS));
+            } finally { release.countDown(); }
+            jobs.join();
+            for (int i = 0; i < 20; i++) assertEquals(1, visits.get(i));
+        } finally {
+            session.close();
+            if (oldHeap == null) System.clearProperty(heap); else System.setProperty(heap, oldHeap);
+            if (oldFrame == null) System.clearProperty(frame); else System.setProperty(frame, oldFrame);
+        }
+    }
+
     @Test void coldStartupBoundsBothQueuesAndAnEmptyBuildNeedsNoTasks() {
         var session = session(new AtomicInteger());
         session.enter();

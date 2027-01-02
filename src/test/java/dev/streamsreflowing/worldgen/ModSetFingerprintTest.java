@@ -114,6 +114,18 @@ class ModSetFingerprintTest {
     }
 
     @Test
+    void runtimeSchedulingReleaseKeepsExistingHydrology() {
+        var clients = Set.of("plaincraft_hyperspeed_lod_cruise");
+        var old = ModSetFingerprint.keysFor(List.of("streamsreflowing@2.12.8-fix26",
+                "plaincraft-chunky-autogen@0.7.55-chunky-runtime", "plaincraft_hyperspeed_lod_cruise@0.2.4-honest-version"), clients);
+        var current = ModSetFingerprint.keysFor(List.of("streamsreflowing@2.12.8-fix28",
+                "plaincraft-chunky-autogen@0.7.57-chunky-runtime", "plaincraft_hyperspeed_lod_cruise@0.2.5"), clients);
+        assertEquals(old.current(), current.current());
+        assertNotEquals(old.current(), ModSetFingerprint.keysFor(List.of(
+                "plaincraft-chunky-autogen@future"), clients).current());
+    }
+
+    @Test
     void clientAndPerformanceChangesKeepTheSameRiverPlan() {
         var before = ModSetFingerprint.keysFor(List.of("minecraft@1.21.1", "tectonic@1", "livingwind@1.4.2",
                 "plaincraft-autotune@0.1.34-local", "streamsreflowing@2.12.8-fix20", "vss@1"), Set.of());

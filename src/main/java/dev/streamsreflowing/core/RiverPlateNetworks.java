@@ -171,6 +171,7 @@ final class RiverPlateNetworks implements AutoCloseable {
     }
 
     boolean contains(PlateKey key) { return activeCache().contains(key); }
+    CompletableFuture<Void> completionIfClaimed(PlateKey key) { return activeCache().completionIfClaimed(key); }
     /** 复制不可变河网引用后再采样，避免检查就绪后被容量淘汰而隐式重建。 */
     RiverNetwork peek(PlateKey key) { return closed?null:activeCache().peek(key); }
     RiverNetwork peekBase(PlateKey key) { return closed?null:base.peek(key); }

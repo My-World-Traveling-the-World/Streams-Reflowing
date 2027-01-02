@@ -3,8 +3,10 @@
  */
 package dev.streamsreflowing.core.grid;
 
+import dev.streamsreflowing.compat.streamscontrol.StreamsSamplerModeController;
 import dev.streamsreflowing.core.config.StreamsConfig;
 import dev.streamsreflowing.core.plate.PlateDomain;
+import dev.streamsreflowing.core.plate.PlateSource;
 import dev.streamsreflowing.core.terrain.TerrainSampler;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -39,7 +41,24 @@ public final class LowResGrid {
     private static final int FLOOD_ADVANCE_PER_WORKER = 4 * GRID_BATCHES_PER_WORKER;
     private static final AtomicInteger g = new AtomicInteger();
     private static volatile int[] h = new int[0];
-    private static final ThreadLocal<long[]> i = ThreadLocal.withInitial(() -> new long[]{Long.MAX_VALUE});
+    private static final int MAX_PREFETCH_BANDS = 64;
+    private static final ThreadLocal<BuildFocus> BUILD_FOCUS = new ThreadLocal<>();
+    private record BuildFocus(int x, int z, PlateSource source) {
+        boolean background() {
+            return source.kind() == PlateSource.Kind.PREFETCH
+                    || source == PlateSource.PLAN_API && !StreamsSamplerModeController.isInitialGeneration();
+        }
+
+        // 用有限的提前量给视野和前瞻让路，持续移动时旧任务也能轮到。
+        int advance() {
+            return switch (source) {
+                case PLAYER_VIEW, TELEPORT -> 2 * MAX_PREFETCH_BANDS;
+                case PLAN_API -> MAX_PREFETCH_BANDS + MAX_PREFETCH_BANDS / 2;
+                case LOOKAHEAD, PORTAL -> MAX_PREFETCH_BANDS;
+                default -> 0;
+            };
+        }
+    }
     private static final double j = 8.0;
     private static final double k = 1.0;
     private long[] l;
@@ -65,7 +84,8 @@ public final class LowResGrid {
      * 漂负，{@code g > 0} 恒假，依赖它的让路逻辑与配额快路径会静默失效。
      */
     public static boolean noteUrgentWaiter() {
-        if (Thread.currentThread().getName().startsWith("streamsreflowing-prefetch")) {
+        String caller = Thread.currentThread().getName();
+        if (caller.startsWith("streamsreflowing-prefetch") || caller.startsWith("Streams-Runtime-Prewarm-")) {
             return false;
         }
         g.incrementAndGet();
@@ -101,12 +121,12 @@ public final class LowResGrid {
         return l;
     }
 
-    public static void enterBuildFocus(int n, int n2) {
-        LowResGrid.i.get()[0] = LowResGrid.a(n, n2);
+    public static void enterBuildFocus(int x, int z, PlateSource source) {
+        BUILD_FOCUS.set(new BuildFocus(x, z, source));
     }
 
     public static void exitBuildFocus() {
-        LowResGrid.i.get()[0] = Long.MAX_VALUE;
+        BUILD_FOCUS.remove();
     }
 
     public static int samplerWidth() {
@@ -131,10 +151,6 @@ public final class LowResGrid {
                 e.setMaximumPoolSize(n);
             }
         }
-    }
-
-    private static int a() {
-        return Thread.currentThread().getName().startsWith("streamsreflowing-prefetch") ? 1 : 0;
     }
 
     public LowResGrid(PlateDomain plateDomain, TerrainSampler terrainSampler, StreamsConfig streamsConfig) {
@@ -429,25 +445,43 @@ public final class LowResGrid {
         // 线程，白付队列与闩锁开销。上限仍用 c（满宽），下限 1，再按行数 n 收口。
         int poolWidth = Math.min(c, LowResGrid.samplerWidth());
         int workers = Math.min(poolWidth, n);
-        if (workers <= 1) {
+        var focus = BUILD_FOCUS.get();
+        // 降至单线程时，运行期各建板者仍共用这一个采样者，包括只剩一列的短批次。
+        if (workers <= 1 && (focus == null || focus.source() == PlateSource.STARTUP)) {
             rowBand.run(0, n);
             return;
         }
         int stride = Math.ceilDiv(n, workers * batchesPerWorker);
-        int priority = LowResGrid.a();
-        // 只在同一优先级和玩家距离内提前。排序键在入队时固定，不随队列长度变化。
-        long distance = i.get()[0];
-        int advance = prioritizeAtStartup && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
-                ? poolWidth * FLOOD_ADVANCE_PER_WORKER : 0;
-        if (priority == 0) {
+        boolean background = focus != null && focus.background();
+        int advance;
+        if (background) {
+            // 河链和跨岸校正的单项工作量差异很大，不能随整板段数扩大单批。
+            int limit = focus.source() == PlateSource.PLAN_API ? Math.max(8, Math.ceilDiv(n, MAX_PREFETCH_BANDS)) : 8;
+            stride = Math.min(stride, limit);
+            advance = focus.advance();
+        } else {
+            advance = prioritizeAtStartup && Thread.currentThread().getName().startsWith("Streams-Startup-Prewarm-")
+                    ? poolWidth * FLOOD_ADVANCE_PER_WORKER : 0;
             LowResGrid.a(c);
         }
-        CountDownLatch done = new CountDownLatch(Math.ceilDiv(n, stride));
-        var failure = new AtomicReference<Throwable>();
+        // 后台各板只提前两轮。传送后按新位置提交剩余行带，已入队的排序键保持固定。
+        // 已开工的旧板可能有区块等待，仍由原建板者完成并发布。
+        int window = background ? workers * 2 : Math.ceilDiv(n, stride);
         for (int start = 0; start < n; ) {
+            long distance = focus == null ? Long.MAX_VALUE : a(focus.x(), focus.z());
+            int count = Math.min(window, Math.ceilDiv(n - start, stride));
+            start = runWindow(rowBand, start, n, stride, count, background, distance, advance);
+        }
+    }
+
+    private static int runWindow(RowBand rowBand, int start, int n, int stride, int count,
+                                 boolean background, long distance, int advance) {
+        CountDownLatch done = new CountDownLatch(count);
+        var failure = new AtomicReference<Throwable>();
+        for (int band = 0; band < count; band++) {
             int from = start;
             int to = from + Math.min(stride, n - from);
-            var task = new PrioritizedTask(priority, distance, d.getAndIncrement(), advance, () -> {
+            var task = new PrioritizedTask(background ? 1 : 0, distance, d.getAndIncrement(), advance, () -> {
                 try {
                     rowBand.run(from, to);
                 } catch (Throwable cause) {
@@ -475,6 +509,7 @@ public final class LowResGrid {
         if (throwable != null) {
             throw new RuntimeException("parallel terrain sampling failed", throwable);
         }
+        return start;
     }
 
     public static void parallelFor(int n3, IntConsumer intConsumer) {
@@ -492,7 +527,9 @@ public final class LowResGrid {
 
     public static void parallelForUneven(int groups, IntConsumer sample, boolean prioritizeAtStartup) {
         int workers = Math.min(groups, samplerWidth());
-        if (workers <= 1) {
+        var focus = BUILD_FOCUS.get();
+        // 后台大板按短批次归还采样者，避免单次领工一直占到整板结束。
+        if (workers <= 1 || focus != null && focus.background()) {
             parallelFor(groups, sample);
             return;
         }
@@ -584,6 +621,8 @@ public final class LowResGrid {
         @Override
         public int compareTo(PrioritizedTask other) {
             int result = Integer.compare(priority, other.priority);
+            // 后台每 16 个行带内按距离排，跨窗口按有限提前后的次序排，远板不会一直被新任务插队。
+            if (result == 0 && priority == 1) result = Long.compare(order >> 4, other.order >> 4);
             if (result == 0) result = Long.compare(distance, other.distance);
             if (result == 0) result = Long.compare(order, other.order);
             return result != 0 ? result : Long.compare(sequence, other.sequence);
